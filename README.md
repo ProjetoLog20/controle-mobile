@@ -2,13 +2,13 @@
 
 Controle dos celulares corporativos da LOG20 por filial e por colaborador. O sistema gera automaticamente o termo de responsabilidade na entrega e o termo de devolução.
 
-- Cadastro de **aparelhos** (só o IMEI; os aparelhos são gerenciados por MDM de terceiro) e de **colaboradores**, por filial.
+- Cadastro de **aparelhos** (IMEI, número de série do fabricante e modelo; os aparelhos são gerenciados por MDM de terceiro) e de **colaboradores**, por filial.
 - **Vínculo** de aparelho com colaborador da mesma filial: na entrega gera o **termo de responsabilidade** em PDF; na devolução gera o **termo de devolução**.
 - Envio da **cópia assinada** (PDF, JPG ou PNG digitalizado) e acompanhamento dos termos pendentes.
 - **Modelo do termo** editável pelo administrador, com campos automáticos (`{{colaborador.nome}}`, `{{aparelho.imei}}`…) e pré-visualização.
 - **Auditoria** de todas as alterações importantes.
 - **Importação da planilha de colaboradores do RH** (.xlsx), sincronizada pela matrícula, com prévia antes de gravar e histórico.
-- *Próxima etapa:* importação da planilha de aparelhos (IMEI por filial), só para o administrador.
+- **Importação da planilha de aparelhos do fornecedor** (.xlsx), sincronizada pelo IMEI, só para o administrador.
 
 ## Tecnologia (R1)
 
@@ -25,6 +25,7 @@ Escolha do criador: **Node.js 22 + Express 5**, com frontend **React + Vite** co
 | Enviar cópia assinada e gerar o termo de novo (se ainda não assinado) | ✔ | ✔ | — |
 | Importar a planilha de colaboradores (gestor com filial: só a da própria filial) | ✔ | ✔ | — |
 | Na importação, associar filial da planilha a outra do cadastro ou cadastrar filial nova | ✔ | — | — |
+| Importar a planilha de aparelhos | ✔ | — | — |
 | Excluir aparelho ou colaborador que **nunca** teve vínculo | ✔ | — | — |
 | Cadastrar e editar filiais | ✔ | — | — |
 | Usuários, modelo do termo e auditoria | ✔ | — | — |
@@ -42,7 +43,7 @@ Escolha do criador: **Node.js 22 + Express 5**, com frontend **React + Vite** co
 - Aparelho em uso não troca de filial. Na edição manual, colaborador com aparelho não troca de filial nem pode ser desativado: registre a devolução antes. A importação da planilha do RH é a exceção, porque reflete o que já aconteceu (veja "Importação de colaboradores").
 - Termos numerados: `TE-AAAA-NNNNN` (entrega) e `TD-AAAA-NNNNN` (devolução). A numeração é sequencial, mas pode pular números quando uma operação é recusada.
 - Mudanças no modelo valem para os termos novos. Um termo ainda sem cópia assinada pode ser **gerado de novo** com o modelo atual, mantendo o número.
-- O IMEI é validado (15 dígitos e dígito verificador). O CPF é opcional e, quando informado, também é validado.
+- O IMEI é validado (15 dígitos e dígito verificador). O número de série é opcional e, quando informado, não se repete entre aparelhos e aparece no termo. O CPF é opcional e, quando informado, também é validado.
 
 ## Importação de colaboradores
 
@@ -65,7 +66,17 @@ A planilha de colaboradores do RH vem sempre completa: todos os que estão traba
 - **Aparelhos:** desligado ou transferido com aparelho em uso aparece em **Aparelhos a acompanhar**. O vínculo continua ativo até alguém registrar a devolução com o termo.
 - **Proteção contra planilha errada:** tudo passa por uma prévia. Se a importação for desligar 5 ou mais colaboradores e mais de 20% dos ativos de uma filial, exige uma confirmação a mais.
 - **Histórico:** cada importação registra quem, quando, o arquivo e as listas de novos, alterados, transferidos, reativados e desligados (sem CPF), além da auditoria. O gestor vê o histórico da própria filial.
-- **Filiais iniciais (migração 002):** CDR BAHIA, CDD SALVADOR, CDD SAO CRISTOVAO, CDD FOZ DO IGUACU, CDD PRAIA GRANDE, CDS FCO BELTRAO, CDL CAMAÇARI-INTERNALIZAÇÃO (código `CDL CAMACARI`), CDD CASCAVEL, CDD PETROPOLIS, CDD LONDRINA e CDD ARACAJU. Uma filial já cadastrada com o mesmo nome ou código não é duplicada.
+- **Filiais iniciais:** CDR BAHIA, CDD SALVADOR, CDD SAO CRISTOVAO, CDD FOZ DO IGUACU, CDD PRAIA GRANDE, CDS FCO BELTRAO, CDL CAMAÇARI-INTERNALIZAÇÃO (código `CDL CAMACARI`), CDD CASCAVEL, CDD PETROPOLIS, CDD LONDRINA e CDD ARACAJU (migração 002) e CDD DIADEMA (migração 003). Uma filial já cadastrada com o mesmo nome ou código não é duplicada.
+
+## Importação de aparelhos
+
+Só o administrador importa a planilha de aparelhos do fornecedor (menu **Importar aparelhos**). Ela pode ter todas as filiais juntas ou uma filial por vez.
+
+- **Colunas:** `IMEI` ou `Número Série Fabricante` com os dois juntos (`NS: RXGL709G6YP  IMEI: 357884919055208`; aceita também `NS :`, `SN` e `S/N`), a filial em `Nome Fantasia do Cliente` ou `Filial` e, se houver, o modelo em `Produto`. Se não houver coluna de filial, o administrador escolhe a filial na prévia. Caracteres invisíveis que o sistema do fornecedor deixa nas células são removidos. As demais colunas (patrimônio, contrato, valor) não são enviadas ao servidor.
+- **Sincroniza pelo IMEI:** aparelho novo entra como **disponível** com o número de série; o que já existe recebe o número de série e o modelo, e muda de filial se a planilha disser outra filial e ele **não estiver em uso** (em uso, a linha vai para os erros: registre a devolução antes).
+- **Linhas com erro** ficam de fora: IMEI sem 15 dígitos ou com dígito verificador errado (confira no aparelho com `*#06#`), IMEI ou número de série repetidos na planilha (todas as linhas repetidas) e número de série que já pertence a outro aparelho.
+- **Nada é baixado nem excluído:** aparelhos cadastrados nas filiais da planilha que não constam nela aparecem só no relatório **Fora da planilha**.
+- Mesma prévia, confirmação e histórico da importação de colaboradores.
 
 > **Modelo do termo:** o texto inicial é provisório, até a LOG20 enviar o modelo oficial. Ele inclui uma cláusula de desconto em folha (art. 462, § 1º, da CLT) que **deve ser validada pelo RH/Jurídico**. Para trocar o texto, entre como administrador e use **Modelo do termo**. Antes do primeiro uso, preencha também os dados da empresa (razão social, CNPJ, endereço, cidade).
 
@@ -166,7 +177,7 @@ curl -i http://127.0.0.1:8080/api/health
 ```
 server/index.js        Express: /api, sessão, saúde, frontend compilado
 server/conexao.js      conexão com o PostgreSQL (DATABASE_URL ou DB_*), usada pelo servidor e pelas migrações
-server/rotas/importacoes.js  importação de colaboradores: prévia, confirmação e histórico
+server/rotas/importacoes.js  importação de colaboradores e de aparelhos: prévia, confirmação e histórico
 web/src/planilha.js    leitura do .xlsx no navegador, sem biblioteca externa, e extração das colunas usadas
 server/auth.js         login próprio, perfis, escopo por filial, primeiro administrador
 server/termo.js        geração dos termos em PDF a partir do modelo

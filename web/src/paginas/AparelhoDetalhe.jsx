@@ -61,6 +61,10 @@ export default function AparelhoDetalhe() {
         <dl className="detalhes">
           <dt>IMEI</dt>
           <dd><Imei valor={aparelho.imei} /></dd>
+          <dt>Número de série</dt>
+          <dd className="mono">{aparelho.serial || <span className="suave">não informado</span>}</dd>
+          <dt>Modelo</dt>
+          <dd>{aparelho.modelo || <span className="suave">não informado</span>}</dd>
           <dt>Filial</dt>
           <dd>{aparelho.filial_codigo} – {aparelho.filial_nome}</dd>
           <dt>Situação</dt>

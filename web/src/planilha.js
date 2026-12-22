@@ -246,3 +246,68 @@ export function extrairColaboradores(linhas) {
   const ignoradas = cab.linha.celulas.filter((c, i) => textoCelula(c) && !Object.values(colunas).includes(i)).length;
   return { linhas: saida, colunas: usadas, ignoradas };
 }
+
+// ---------------------------------------------------------------- aparelhos
+
+export const COLUNAS_APARELHOS = {
+  imei: ['IMEI', 'IMEI1', 'NUMEROIMEI', 'NUMERODOIMEI'],
+  serial: ['SERIAL', 'NUMERODESERIE', 'NUMEROSERIE', 'NS', 'SN', 'SERIE'],
+  // Coluna do fornecedor com os dois juntos: "NS: RXGL709G6YP  IMEI: 357884919055208".
+  combinado: ['NUMEROSERIEFABRICANTE', 'NUMERODESERIEFABRICANTE', 'SERIEFABRICANTE', 'NSIMEI', 'SERIALIMEI'],
+  filial: ['NOMEFANTASIADOCLIENTE', 'NOMEFANTASIACLIENTE', 'NOMEFANTASIA', 'FILIAL', 'UNIDADE', 'CLIENTE', 'CDD'],
+  modelo: ['PRODUTO', 'MODELO', 'APARELHO', 'DESCRICAODOPRODUTO', 'DESCRICAOPRODUTO'],
+};
+
+// Espaços invisíveis que o sistema do fornecedor deixa no texto (o U+200C vem no começo de toda célula).
+const INVISIVEIS = /[\u00a0\u200b-\u200f\u2060\ufeff]/g;
+
+/** Separa NS e IMEI de um texto como "NS: RXGL709G6YP  IMEI: 357884919055208" (aceita "NS :X", "SN", "S/N"). */
+export function separarSerialImei(texto) {
+  const s = String(texto ?? '').replace(INVISIVEIS, ' ');
+  const imei = /IMEI\s*[:.\-]?\s*(\d+)/i.exec(s)?.[1]
+    // Sem o rótulo, o IMEI é a sequência longa de dígitos do texto.
+    ?? (/(?:^|\D)(\d{14,17})(?!\d)/.exec(s)?.[1] || '');
+  const serial = /(?:^|[^A-Z0-9])(?:NS|SN|S\/N|SERIAL)\s*[:.\-]?\s*([A-Z0-9][A-Z0-9./-]*)/i.exec(s)?.[1] || '';
+  return { imei, serial };
+}
+
+/**
+ * Lê da planilha de aparelhos só o IMEI, o número de série, o modelo e a filial.
+ * Devolve { linhas: [{ linha, imei, serial, modelo, filial }], colunas, ignoradas, sem_filial }.
+ */
+export function extrairAparelhos(linhas) {
+  let cab = null;
+  for (const l of linhas.slice(0, 30)) {
+    const chaves = l.celulas.map((c) => chaveTexto(String(c ?? '').replace(INVISIVEIS, '')));
+    const colunas = {};
+    for (const [campo, nomes] of Object.entries(COLUNAS_APARELHOS)) {
+      for (const nome of nomes) {
+        const i = chaves.indexOf(nome);
+        if (i >= 0 && !Object.values(colunas).includes(i)) { colunas[campo] = i; break; }
+      }
+    }
+    if (colunas.imei !== undefined || colunas.combinado !== undefined) { cab = { linha: l, colunas }; break; }
+  }
+  if (!cab) {
+    throw new ErroPlanilha('Não encontrei o cabeçalho com a coluna IMEI (ou "Número Série Fabricante", com NS e IMEI juntos) nas primeiras linhas da planilha.');
+  }
+  const { colunas } = cab;
+  const pegar = (l, campo) => (colunas[campo] === undefined ? '' : textoCelula(l.celulas[colunas[campo]]).replace(INVISIVEIS, ' ').trim());
+  const saida = [];
+  for (const l of linhas) {
+    if (l.numero <= cab.linha.numero) continue;
+    const junto = colunas.combinado !== undefined ? separarSerialImei(pegar(l, 'combinado')) : { imei: '', serial: '' };
+    const item = {
+      linha: l.numero,
+      imei: (pegar(l, 'imei') || junto.imei).replace(/[\s.-]/g, ''),
+      serial: pegar(l, 'serial') || junto.serial,
+      modelo: pegar(l, 'modelo'),
+      filial: pegar(l, 'filial'),
+    };
+    if (!item.imei && !item.serial && !(colunas.combinado !== undefined && pegar(l, 'combinado'))) continue; // linha vazia
+    saida.push(item);
+  }
+  const usadas = Object.fromEntries(Object.entries(colunas).map(([campo, i]) => [campo, textoCelula(cab.linha.celulas[i]).replace(INVISIVEIS, '')]));
+  const ignoradas = cab.linha.celulas.filter((c, i) => textoCelula(c) && !Object.values(colunas).includes(i)).length;
+  return { linhas: saida, colunas: usadas, ignoradas, sem_filial: colunas.filial === undefined };
+}

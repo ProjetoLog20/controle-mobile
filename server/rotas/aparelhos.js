@@ -3,7 +3,8 @@ import { query, transacao } from '../db.js';
 import { podeEditar, somenteAdmin, filialDoEscopo, garantirEscopo } from '../auth.js';
 import { auditar } from '../auditoria.js';
 import {
-  criarFiltros, erro, idNumerico, idOpcional, normalizarImei, paginacao, termoBusca, termoBuscaImei, textoOpcional,
+  criarFiltros, erro, idNumerico, idOpcional, normalizarImei, normalizarSerial, paginacao, termoBusca, termoBuscaImei,
+  textoOpcional,
 } from '../util.js';
 
 export const rotasAparelhos = express.Router();
@@ -24,7 +25,10 @@ rotasAparelhos.get('/', async (req, res) => {
     f.add('a.situacao = ?', req.query.situacao);
   }
   const busca = termoBusca(req.query.q);
-  if (busca) f.add('(a.imei LIKE ? OR c.nome ILIKE ? OR c.matricula ILIKE ?)', termoBuscaImei(req.query.q), busca, busca);
+  if (busca) {
+    f.add('(a.imei LIKE ? OR a.serial ILIKE ? OR a.modelo ILIKE ? OR c.nome ILIKE ? OR c.matricula ILIKE ?)',
+      termoBuscaImei(req.query.q), busca, busca, busca, busca);
+  }
   const params = f.params;
 
   const sql = `
@@ -79,6 +83,15 @@ async function filialAtiva(filialId, ex = POOL) {
   if (!rows[0].ativa) throw erro(400, 'A filial está desativada.');
 }
 
+async function serialEmUso(serial, ignorarId = 0, ex = POOL) {
+  if (!serial) return null;
+  const { rows } = await ex.query(
+    'SELECT a.imei FROM aparelhos a WHERE upper(a.serial) = upper($1) AND a.id <> $2',
+    [serial, ignorarId],
+  );
+  return rows[0];
+}
+
 async function imeiEmUso(imei, ignorarId = 0, ex = POOL) {
   const { rows } = await ex.query(
     'SELECT a.id, f.nome AS filial FROM aparelhos a JOIN filiais f ON f.id = a.filial_id WHERE a.imei = $1 AND a.id <> $2',
@@ -95,13 +108,17 @@ rotasAparelhos.post('/', podeEditar, async (req, res) => {
   await filialAtiva(filialId);
   const situacao = b.situacao || 'disponivel';
   if (!SITUACOES_MANUAIS.includes(situacao)) throw erro(400, 'Situação inválida para um aparelho novo.');
+  const serial = normalizarSerial(b.serial);
+  const modelo = textoOpcional(b.modelo, 80);
   const existente = await imeiEmUso(imei);
   if (existente) throw erro(409, `IMEI já cadastrado na filial ${existente.filial}.`);
+  const outro = await serialEmUso(serial);
+  if (outro) throw erro(409, `Número de série já cadastrado no aparelho de IMEI ${outro.imei}.`);
   const { rows } = await query(
-    'INSERT INTO aparelhos (imei, filial_id, situacao, observacao) VALUES ($1, $2, $3, $4) RETURNING *',
-    [imei, filialId, situacao, textoOpcional(b.observacao, 500)],
+    'INSERT INTO aparelhos (imei, serial, modelo, filial_id, situacao, observacao) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',
+    [imei, serial, modelo, filialId, situacao, textoOpcional(b.observacao, 500)],
   );
-  await auditar(req, 'criar', 'aparelho', rows[0].id, { imei, filial_id: filialId, situacao });
+  await auditar(req, 'criar', 'aparelho', rows[0].id, { imei, serial, modelo, filial_id: filialId, situacao });
   res.status(201).json(rows[0]);
 });
 
@@ -115,6 +132,8 @@ rotasAparelhos.put('/:id', podeEditar, async (req, res) => {
     garantirEscopo(req, atual.filial_id);
 
     const imei = normalizarImei(b.imei ?? atual.imei);
+    const serial = b.serial === undefined ? atual.serial : normalizarSerial(b.serial);
+    const modelo = b.modelo === undefined ? atual.modelo : textoOpcional(b.modelo, 80);
     const filialId = idNumerico(b.filial_id ?? atual.filial_id, 'filial');
     const situacao = b.situacao ?? atual.situacao;
     const observacao = b.observacao === undefined ? atual.observacao : textoOpcional(b.observacao, 500);
@@ -133,13 +152,18 @@ rotasAparelhos.put('/:id', podeEditar, async (req, res) => {
       const existente = await imeiEmUso(imei, id, client);
       if (existente) throw erro(409, `IMEI já cadastrado na filial ${existente.filial}.`);
     }
+    if (serial && serial !== atual.serial) {
+      const outro = await serialEmUso(serial, id, client);
+      if (outro) throw erro(409, `Número de série já cadastrado no aparelho de IMEI ${outro.imei}.`);
+    }
     const { rows } = await client.query(
-      `UPDATE aparelhos SET imei = $1, filial_id = $2, situacao = $3, observacao = $4, atualizado_em = now()
-        WHERE id = $5 RETURNING *`,
-      [imei, filialId, situacao, observacao, id],
+      `UPDATE aparelhos SET imei = $1, serial = $2, modelo = $3, filial_id = $4, situacao = $5, observacao = $6,
+              atualizado_em = now()
+        WHERE id = $7 RETURNING *`,
+      [imei, serial, modelo, filialId, situacao, observacao, id],
     );
     const mudancas = {};
-    for (const [campo, valor] of Object.entries({ imei, filial_id: filialId, situacao, observacao })) {
+    for (const [campo, valor] of Object.entries({ imei, serial, modelo, filial_id: filialId, situacao, observacao })) {
       if (valor !== atual[campo]) mudancas[campo] = { de: atual[campo], para: valor };
     }
     if (Object.keys(mudancas).length) await auditar(req, 'alterar', 'aparelho', id, mudancas, client);

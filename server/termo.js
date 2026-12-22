@@ -8,6 +8,8 @@ import { config } from './config.js';
 import { formatarCpf, formatarData, dataPorExtenso, hojeIso } from './util.js';
 
 // Campos que podem ser usados no texto do modelo, com a descrição exibida na tela de edição.
+const NAO_INFORMADO = 'não informado';
+
 export const CAMPOS_MODELO = {
   'empresa.nome': 'Razão social da empresa',
   'empresa.cnpj': 'CNPJ da empresa',
@@ -19,6 +21,8 @@ export const CAMPOS_MODELO = {
   'filial.codigo': 'Código da filial',
   'filial.nome': 'Nome da filial',
   'aparelho.imei': 'IMEI do aparelho',
+  'aparelho.serial': 'Número de série do aparelho',
+  'aparelho.modelo': 'Modelo do aparelho',
   'vinculo.data_entrega': 'Data de entrega (dd/mm/aaaa)',
   'vinculo.estado_entrega': 'Estado do aparelho na entrega',
   'vinculo.acessorios': 'Acessórios entregues',
@@ -46,6 +50,8 @@ export function montarDados({ modelo, vinculo, numero, tipo, numeroEntrega }) {
     'filial.codigo': vinculo.filial_codigo,
     'filial.nome': vinculo.filial_nome,
     'aparelho.imei': vinculo.aparelho_imei,
+    'aparelho.serial': vinculo.aparelho_serial || NAO_INFORMADO,
+    'aparelho.modelo': vinculo.aparelho_modelo || NAO_INFORMADO,
     'vinculo.data_entrega': formatarData(vinculo.data_entrega),
     'vinculo.estado_entrega': vinculo.estado_entrega || 'sem ressalvas',
     'vinculo.acessorios': vinculo.acessorios || 'nenhum',
@@ -119,6 +125,8 @@ export function gerarPdf({ modelo, dados, tipo }) {
       ['Função', dados['colaborador.funcao']],
       ['Filial', `${dados['filial.codigo']} – ${dados['filial.nome']}`],
       ['IMEI do aparelho', dados['aparelho.imei']],
+      ...(dados['aparelho.modelo'] && dados['aparelho.modelo'] !== NAO_INFORMADO ? [['Modelo', dados['aparelho.modelo']]] : []),
+      ...(dados['aparelho.serial'] && dados['aparelho.serial'] !== NAO_INFORMADO ? [['Número de série', dados['aparelho.serial']]] : []),
       tipo === 'devolucao'
         ? ['Data da devolução', dados['vinculo.data_devolucao']]
         : ['Data da entrega', dados['vinculo.data_entrega']],
@@ -226,7 +234,7 @@ export async function proximoNumero(client, tipo) {
 
 // Consulta do vínculo com todos os dados que o termo usa.
 export const SQL_VINCULO_COMPLETO = `
-  SELECT v.*, a.imei AS aparelho_imei,
+  SELECT v.*, a.imei AS aparelho_imei, a.serial AS aparelho_serial, a.modelo AS aparelho_modelo,
          c.nome AS colaborador_nome, c.cpf AS colaborador_cpf, c.matricula AS colaborador_matricula,
          c.funcao AS colaborador_funcao, f.codigo AS filial_codigo, f.nome AS filial_nome
     FROM vinculos v

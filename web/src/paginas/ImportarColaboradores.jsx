@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, formatarDataHora, qs } from '../api.js';
-import { Aviso, Carregando, Imei, Modal, Paginacao, Selo, useCarregar } from '../componentes.jsx';
+import { api } from '../api.js';
+import { Aviso, Imei, useCarregar } from '../componentes.jsx';
 import { useSessao } from '../App.jsx';
 import { extrairColaboradores, lerPlanilha } from '../planilha.js';
+import { HistoricoImportacoes, Indicadores, Secao, TabelaFiliais } from './importacaoComum.jsx';
 
 const MOTIVO_PENDENCIA = {
   desligado_com_aparelho: 'Desligado com aparelho',
@@ -25,28 +26,6 @@ function Imeis({ lista }) {
   return lista.map((i) => <div key={i}><Imei valor={i} /></div>);
 }
 
-// Lista recolhível de uma categoria da prévia ou do resultado.
-function Secao({ titulo, itens, colunas, aberta = false, vazio }) {
-  if (!itens?.length) return vazio ? <p className="suave">{vazio}</p> : null;
-  return (
-    <details className="secao-importacao" open={aberta}>
-      <summary>{titulo} ({itens.length})</summary>
-      <div className="tabela-wrap">
-        <table>
-          <thead><tr>{colunas.map((c) => <th key={c.rotulo}>{c.rotulo}</th>)}</tr></thead>
-          <tbody>
-            {itens.map((item, i) => (
-              <tr key={`${item.matricula ?? ''}-${item.linha ?? ''}-${i}`}>
-                {colunas.map((c) => <td key={c.rotulo}>{c.valor(item)}</td>)}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </details>
-  );
-}
-
 const COL = {
   linha: { rotulo: 'Linha', valor: (i) => i.linha ?? '—' },
   matricula: { rotulo: 'Matrícula', valor: (i) => i.matricula ?? '—' },
@@ -59,24 +38,17 @@ const COL = {
 };
 
 function Resumo({ r }) {
-  const cartoes = [
-    ['Novos', r.novos.length],
-    ['Alterados', r.alterados.length],
-    ['Transferidos', r.transferidos.length],
-    ['Reativados', r.reativados.length],
-    ['Desligados', r.desligados.length],
-    ['Sem alteração', r.sem_alteracao],
-    ['Linhas com erro', r.erros.length],
-  ];
   return (
-    <div className="indicadores">
-      {cartoes.map(([rotulo, valor]) => (
-        <div className="indicador" key={rotulo}>
-          <div className="rotulo">{rotulo}</div>
-          <div className="valor">{valor}</div>
-        </div>
-      ))}
-    </div>
+    <Indicadores itens={[
+      ['Novos', r.novos.length],
+      ['Alterados', r.alterados.length],
+      ['Transferidos', r.transferidos.length],
+      ['Reativados', r.reativados.length],
+      ['Desligados', r.desligados.length],
+      ['Sem alteração', r.sem_alteracao],
+      ['Linhas com erro', r.erros.length],
+    ]}
+    />
   );
 }
 
@@ -113,93 +85,26 @@ function Detalhes({ r }) {
   );
 }
 
-function SituacaoFilial({ f, filiais, escolha, aoEscolher, ehAdmin, ocupado }) {
-  if (f.situacao === 'encontrada' || f.situacao === 'escolhida') {
-    return <><Selo tipo="sucesso">{f.situacao === 'encontrada' ? 'Encontrada' : 'Escolhida'}</Selo> {f.filial_nome}</>;
-  }
-  if (f.situacao === 'nova') return <><Selo tipo="info">Será cadastrada</Selo> {f.texto}</>;
-  // Só o administrador associa a filial da planilha a outra do cadastro (ou cadastra uma nova).
-  return (
-    <div>
-      <Selo tipo="perigo">Pendente</Selo> {f.problema}
-      {ehAdmin && (
-        <div style={{ marginTop: 6 }}>
-          <select value={escolha ?? ''} onChange={(e) => aoEscolher(f.chave, e.target.value)} disabled={ocupado}>
-            <option value="">Escolha a filial…</option>
-            {filiais.filter((x) => x.ativa).map((x) => <option key={x.id} value={x.id}>{x.nome}</option>)}
-            {ehAdmin && <option value="nova">Cadastrar a filial “{f.texto}”</option>}
-          </select>
-        </div>
-      )}
-    </div>
-  );
-}
+const COLUNAS_HISTORICO = [
+  { rotulo: 'Novos', valor: (i) => i.inseridas },
+  { rotulo: 'Atualizados', valor: (i) => i.atualizadas },
+  { rotulo: 'Desligados', valor: (i) => i.desligados },
+  { rotulo: 'Erros', valor: (i) => i.com_erro },
+];
 
-function Historico({ versao }) {
-  const [pagina, setPagina] = useState(1);
-  const [aberta, setAberta] = useState(null);
-  const { dados, erro, carregando } = useCarregar(`/importacoes${qs({ pagina, por_pagina: 20 })}`, [versao]);
-  const detalhe = useCarregar(aberta ? `/importacoes/${aberta}` : null, [aberta]);
-  const itens = dados?.itens || [];
+function DetalheGravado({ imp }) {
   return (
-    <div className="cartao">
-      <h2>Importações anteriores</h2>
-      <Aviso>{erro}</Aviso>
-      {carregando && !dados ? <Carregando /> : (
-        <div className="tabela-wrap">
-          {itens.length === 0 ? <div className="vazio">Nenhuma importação ainda.</div> : (
-            <table>
-              <thead>
-                <tr>
-                  <th>Data</th><th>Por</th><th>Arquivo</th><th>Filiais</th>
-                  <th className="num">Novos</th><th className="num">Atualizados</th><th className="num">Desligados</th><th className="num">Erros</th><th />
-                </tr>
-              </thead>
-              <tbody>
-                {itens.map((i) => (
-                  <tr key={i.id}>
-                    <td>{formatarDataHora(i.criado_em)}</td>
-                    <td>{i.usuario_nome || '—'}</td>
-                    <td>{i.nome_arquivo}</td>
-                    <td>{i.filiais || '—'}</td>
-                    <td className="num">{i.inseridas}</td>
-                    <td className="num">{i.atualizadas}</td>
-                    <td className="num">{i.desligados}</td>
-                    <td className="num">{i.com_erro}</td>
-                    <td className="acoes"><button type="button" className="btn secundario pequeno" onClick={() => setAberta(i.id)}>Ver</button></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      )}
-      <Paginacao total={dados?.total} pagina={pagina} porPagina={20} aoMudar={setPagina} />
-      {aberta && (
-        <Modal titulo="Importação" largo aoFechar={() => setAberta(null)}>
-          <Aviso>{detalhe.erro}</Aviso>
-          {!detalhe.dados ? <Carregando /> : (
-            <>
-              <p>
-                {formatarDataHora(detalhe.dados.criado_em)} · {detalhe.dados.usuario_nome || '—'} · {detalhe.dados.nome_arquivo}
-                {' '}· {detalhe.dados.linhas_total} linhas
-              </p>
-              <Detalhes r={{
-                pendencias: detalhe.dados.detalhes?.pendencias || [],
-                avisos: detalhe.dados.detalhes?.avisos || [],
-                desligados: detalhe.dados.detalhes?.desligados || [],
-                erros: detalhe.dados.erros || [],
-                novos: detalhe.dados.detalhes?.novos || [],
-                transferidos: detalhe.dados.detalhes?.transferidos || [],
-                reativados: detalhe.dados.detalhes?.reativados || [],
-                alterados: detalhe.dados.detalhes?.alterados || [],
-              }}
-              />
-            </>
-          )}
-        </Modal>
-      )}
-    </div>
+    <Detalhes r={{
+      pendencias: imp.detalhes?.pendencias || [],
+      avisos: imp.detalhes?.avisos || [],
+      desligados: imp.detalhes?.desligados || [],
+      erros: imp.erros || [],
+      novos: imp.detalhes?.novos || [],
+      transferidos: imp.detalhes?.transferidos || [],
+      reativados: imp.detalhes?.reativados || [],
+      alterados: imp.detalhes?.alterados || [],
+    }}
+    />
   );
 }
 
@@ -339,22 +244,10 @@ export default function ImportarColaboradores() {
       {previa && (
         <div className="cartao">
           <h2>2. Prévia: confira antes de gravar</h2>
-          <div className="tabela-wrap" style={{ marginBottom: 16 }}>
-            <table>
-              <thead><tr><th>Filial na planilha</th><th className="num">Linhas</th><th>No sistema</th></tr></thead>
-              <tbody>
-                {previa.filiais.map((f) => (
-                  <tr key={f.chave}>
-                    <td>{f.texto}</td>
-                    <td className="num">{f.linhas}</td>
-                    <td>
-                      <SituacaoFilial f={f} filiais={filiais || []} escolha={escolhas[f.chave]} aoEscolher={aoEscolherFilial} ehAdmin={ehAdmin} ocupado={Boolean(ocupado)} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <TabelaFiliais
+            lista={previa.filiais} filiais={filiais || []} escolhas={escolhas} aoEscolher={aoEscolherFilial}
+            ehAdmin={ehAdmin} ocupado={Boolean(ocupado)}
+          />
           {filiaisPendentes.length > 0 && (
             <Aviso tipo="alerta">
               {previa.aguardando_filial} linha(s) de filial pendente ficam de fora desta importação
@@ -393,7 +286,7 @@ export default function ImportarColaboradores() {
         </div>
       )}
 
-      <Historico versao={versaoHistorico} />
+      <HistoricoImportacoes tipo="colaboradores" versao={versaoHistorico} colunas={COLUNAS_HISTORICO} detalhe={(imp) => <DetalheGravado imp={imp} />} />
     </>
   );
 }

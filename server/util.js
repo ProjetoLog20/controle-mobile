@@ -49,6 +49,16 @@ export function normalizarImei(v) {
   return imei;
 }
 
+// Número de série do fabricante: sem espaços e caracteres invisíveis, em maiúsculas. Opcional (null).
+export function normalizarSerial(v) {
+  const s = String(v ?? '').replace(/[\u200b-\u200d\u2060\ufeff\s]/g, '').toUpperCase();
+  if (!s) return null;
+  if (s.length > 40 || !/^[A-Z0-9][A-Z0-9./-]*$/.test(s)) {
+    throw erro(400, 'Número de série inválido: use letras, números, ponto, barra ou hífen (até 40 caracteres).');
+  }
+  return s;
+}
+
 export function cpfValido(cpf) {
   if (!/^\d{11}$/.test(cpf) || /^(\d)\1{10}$/.test(cpf)) return false;
   const calc = (n) => {

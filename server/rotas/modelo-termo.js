@@ -60,6 +60,8 @@ rotasModeloTermo.post('/previa', somenteAdmin, async (req, res) => {
     filial_codigo: 'FIL',
     filial_nome: 'Filial de exemplo',
     aparelho_imei: '000000000000000',
+    aparelho_serial: 'XXXX0000000',
+    aparelho_modelo: 'Modelo de exemplo',
     data_entrega: hoje,
     data_devolucao: tipo === 'devolucao' ? hoje : null,
     estado_entrega: null,

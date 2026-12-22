@@ -4,9 +4,11 @@
 import crypto from 'node:crypto';
 import express from 'express';
 import { query, transacao } from '../db.js';
-import { filialDoEscopo } from '../auth.js';
+import { filialDoEscopo, somenteAdmin } from '../auth.js';
 import { auditar } from '../auditoria.js';
-import { cpfValido, erro, idNumerico, paginacao, somenteDigitos, textoOpcional } from '../util.js';
+import {
+  cpfValido, erro, idNumerico, imeiValido, normalizarSerial, paginacao, somenteDigitos, textoOpcional,
+} from '../util.js';
 
 export const rotasImportacoes = express.Router();
 
@@ -100,6 +102,73 @@ function codigoNovo(nome, existentes) {
 }
 
 /**
+ * Filiais da planilha: pelo nome ou código cadastrado, sem diferenciar maiúsculas, acentos, espaços e hífens,
+ * ou pela escolha do administrador na tela (id de filial ou 'nova'). Linhas sem filial (chave vazia) só valem
+ * com escolha. Devolve o mapa chave -> { chave, texto, linhas, situacao, filial_id, filial_nome, nova, problema }.
+ */
+async function resolverFiliais(ex, linhas, escolhas, { ehAdmin, foraDoEscopo }) {
+  const { rows: todasFiliais } = await ex.query('SELECT id, codigo, nome, ativa FROM filiais ORDER BY id');
+  const porChave = new Map();
+  for (const f of todasFiliais) if (!porChave.has(chaveTexto(f.nome))) porChave.set(chaveTexto(f.nome), f);
+  for (const f of todasFiliais) if (!porChave.has(chaveTexto(f.codigo))) porChave.set(chaveTexto(f.codigo), f);
+  const filiaisPlanilha = new Map();
+  for (const v of linhas) {
+    const chave = chaveTexto(v.filialTexto);
+    if (!filiaisPlanilha.has(chave)) {
+      filiaisPlanilha.set(chave, { chave, texto: v.filialTexto || 'Sem filial na planilha', linhas: 0, trabalhando: 0, semNome: !chave });
+    }
+    filiaisPlanilha.get(chave).linhas++;
+  }
+  for (const f of filiaisPlanilha.values()) {
+    const escolha = escolhas[f.chave];
+    let alvo = null;
+    if (escolha === 'nova') {
+      if (!ehAdmin) f.problema = 'Só o administrador cadastra filiais.';
+      else if (f.semNome) f.problema = 'Escolha a filial destas linhas.';
+      else f.nova = true;
+    } else if (escolha) {
+      alvo = todasFiliais.find((x) => x.id === escolha);
+      if (!alvo) f.problema = 'A filial escolhida não existe mais.';
+    } else if (f.semNome) {
+      f.problema = 'A planilha não informa a filial destas linhas: escolha a filial.';
+    } else {
+      alvo = porChave.get(f.chave) || null;
+      if (!alvo) f.problema = ehAdmin ? 'Filial não cadastrada: escolha uma filial ou cadastre esta.' : 'Filial não cadastrada no sistema. Fale com o administrador.';
+    }
+    if (alvo) {
+      f.filial_id = alvo.id;
+      f.filial_nome = alvo.nome;
+      if (!alvo.ativa) f.problema = `A filial ${alvo.nome} está desativada.`;
+      else if (foraDoEscopo(alvo.id)) f.problema = `A planilha é da filial ${alvo.nome}, fora do seu acesso.`;
+    }
+    f.situacao = f.problema ? 'pendente' : f.nova ? 'nova' : escolha ? 'escolhida' : 'encontrada';
+  }
+  return { todasFiliais, filiaisPlanilha };
+}
+
+const resumoFiliais = (filiaisPlanilha) => [...filiaisPlanilha.values()].map(({ chave, texto, linhas: n, filial_id, filial_nome, situacao, problema, semNome }) => (
+  { chave, texto, linhas: n, filial_id: filial_id ?? null, filial_nome: filial_nome ?? null, situacao, problema: problema ?? null, sem_nome: Boolean(semNome) }));
+
+// Cria as filiais marcadas como 'nova' na prévia (só o administrador chega aqui com elas).
+async function criarFiliaisNovas(client, req, filiais) {
+  const idsNovas = new Map();
+  const novas = filiais.filter((f) => f.situacao === 'nova');
+  if (!novas.length) return idsNovas;
+  const { rows } = await client.query('SELECT upper(codigo) AS codigo FROM filiais');
+  const codigos = new Set(rows.map((r) => r.codigo));
+  for (const f of novas) {
+    const nome = f.texto.slice(0, 120);
+    const { rows: [criada] } = await client.query(
+      'INSERT INTO filiais (codigo, nome) VALUES ($1, $2) RETURNING id, codigo', [codigoNovo(nome, codigos), nome]);
+    idsNovas.set(`nova:${f.chave}`, criada.id);
+    f.filial_id = criada.id;
+    f.filial_nome = nome;
+    await auditar(req, 'criar', 'filial', criada.id, { codigo: criada.codigo, nome, origem: 'importação' }, client);
+  }
+  return idsNovas;
+}
+
+/**
  * Monta o plano da importação sem gravar nada. Com bloquear = true (dentro da transação da confirmação),
  * trava os colaboradores envolvidos: uma entrega simultânea espera a importação terminar.
  */
@@ -157,40 +226,9 @@ async function planejar(ex, req, entrada, { bloquear = false } = {}) {
   }
   if (semCpf) avisos.push(`${semCpf} colaborador(es) sem CPF na planilha: o CPF cadastrado (se houver) é mantido.`);
 
-  // 2. Filiais: pelo nome ou código cadastrado, sem diferenciar maiúsculas, acentos, espaços e hífens.
-  const { rows: todasFiliais } = await ex.query('SELECT id, codigo, nome, ativa FROM filiais ORDER BY id');
-  const porChave = new Map();
-  for (const f of todasFiliais) if (!porChave.has(chaveTexto(f.nome))) porChave.set(chaveTexto(f.nome), f);
-  for (const f of todasFiliais) if (!porChave.has(chaveTexto(f.codigo))) porChave.set(chaveTexto(f.codigo), f);
-  const filiaisPlanilha = new Map(); // chave -> resumo
-  for (const v of validas) {
-    const chave = chaveTexto(v.filialTexto);
-    if (!filiaisPlanilha.has(chave)) filiaisPlanilha.set(chave, { chave, texto: v.filialTexto, linhas: 0, trabalhando: 0 });
-    const f = filiaisPlanilha.get(chave);
-    f.linhas++;
-    if (!v.demitido) f.trabalhando++;
-  }
-  for (const f of filiaisPlanilha.values()) {
-    const escolha = entrada.filiais[f.chave];
-    let alvo = null;
-    if (escolha === 'nova') {
-      if (!ehAdmin) f.problema = 'Só o administrador cadastra filiais.';
-      else f.nova = true;
-    } else if (escolha) {
-      alvo = todasFiliais.find((x) => x.id === escolha);
-      if (!alvo) f.problema = 'A filial escolhida não existe mais.';
-    } else {
-      alvo = porChave.get(f.chave) || null;
-      if (!alvo) f.problema = ehAdmin ? 'Filial não cadastrada: escolha uma filial ou cadastre esta.' : 'Filial não cadastrada no sistema. Fale com o administrador.';
-    }
-    if (alvo) {
-      f.filial_id = alvo.id;
-      f.filial_nome = alvo.nome;
-      if (!alvo.ativa) f.problema = `A filial ${alvo.nome} está desativada.`;
-      else if (foraDoEscopo(alvo.id)) f.problema = `A planilha é da filial ${alvo.nome}, fora do seu acesso.`;
-    }
-    f.situacao = f.problema ? 'pendente' : f.nova ? 'nova' : escolha ? 'escolhida' : 'encontrada';
-  }
+  // 2. Filiais.
+  const { todasFiliais, filiaisPlanilha } = await resolverFiliais(ex, validas, entrada.filiais, { ehAdmin, foraDoEscopo });
+  for (const v of validas) if (!v.demitido) filiaisPlanilha.get(chaveTexto(v.filialTexto)).trabalhando++;
   const destino = (v) => {
     const f = filiaisPlanilha.get(chaveTexto(v.filialTexto));
     if (f.problema) return null;
@@ -311,8 +349,7 @@ async function planejar(ex, req, entrada, { bloquear = false } = {}) {
     }
   }
 
-  const filiais = [...filiaisPlanilha.values()].map(({ chave, texto, linhas: n, filial_id, filial_nome, situacao, problema }) => (
-    { chave, texto, linhas: n, filial_id: filial_id ?? null, filial_nome: filial_nome ?? null, situacao, problema: problema ?? null }));
+  const filiais = resumoFiliais(filiaisPlanilha);
   const plano = {
     nome_arquivo: entrada.nome_arquivo,
     linhas_total: entrada.linhas.length,
@@ -373,22 +410,7 @@ rotasImportacoes.post('/colaboradores', async (req, res) => {
       throw erro(409, `Confira os desligamentos antes de importar: ${plano.alertas_desligamento.join(' ')}`, { codigo: 'CONFIRMAR_DESLIGAMENTOS' });
     }
 
-    // Filiais novas (só administrador chega aqui com "nova").
-    const idsNovas = new Map();
-    const novasFiliais = plano.filiais.filter((f) => f.situacao === 'nova');
-    if (novasFiliais.length) {
-      const { rows } = await client.query('SELECT upper(codigo) AS codigo FROM filiais');
-      const codigos = new Set(rows.map((r) => r.codigo));
-      for (const f of novasFiliais) {
-        const nome = f.texto.slice(0, 120);
-        const { rows: [criada] } = await client.query(
-          'INSERT INTO filiais (codigo, nome) VALUES ($1, $2) RETURNING id, codigo', [codigoNovo(nome, codigos), nome]);
-        idsNovas.set(`nova:${f.chave}`, criada.id);
-        f.filial_id = criada.id;
-        f.filial_nome = nome;
-        await auditar(req, 'criar', 'filial', criada.id, { codigo: criada.codigo, nome, origem: 'importação' }, client);
-      }
-    }
+    const idsNovas = await criarFiliaisNovas(client, req, plano.filiais);
     const filialReal = (id) => (typeof id === 'string' ? idsNovas.get(id) : id);
 
     for (const n of plano.novos) {
@@ -432,12 +454,242 @@ rotasImportacoes.post('/colaboradores', async (req, res) => {
   res.status(201).json(resultado);
 });
 
+// ---------------------------------------------------------------- aparelhos
+// Planilha de aparelhos do fornecedor, só pelo administrador. Sincroniza pelo IMEI: aparelho novo entra como
+// disponível; o que já existe recebe o número de série e o modelo, e muda de filial se não estiver em uso. Nada é baixado nem
+// apagado: os aparelhos da filial que não constam na planilha só aparecem no relatório.
+
+function lerEntradaAparelhos(body) {
+  const b = body ?? {};
+  if (!Array.isArray(b.linhas) || !b.linhas.length) throw erro(400, 'A planilha não tem linhas de aparelhos.');
+  if (b.linhas.length > MAX_LINHAS) throw erro(400, `A planilha passa de ${MAX_LINHAS} linhas.`);
+  const linhas = b.linhas.map((l, i) => {
+    const x = l && typeof l === 'object' ? l : {};
+    const n = Number(x.linha);
+    return {
+      linha: Number.isInteger(n) && n > 0 && n < 1e7 ? n : i + 2,
+      imei: celula(x.imei, 60),
+      serial: celula(x.serial, 80),
+      modelo: celula(x.modelo, 80),
+      filial: celula(x.filial, 200),
+    };
+  });
+  const filiais = {};
+  if (b.filiais && typeof b.filiais === 'object') {
+    for (const [chave, valor] of Object.entries(b.filiais).slice(0, 100)) {
+      if (valor === 'nova') filiais[chaveTexto(chave)] = 'nova';
+      else if (valor !== null && valor !== '' && valor !== undefined) filiais[chaveTexto(chave)] = idNumerico(valor, 'filial');
+    }
+  }
+  return {
+    nome_arquivo: textoOpcional(b.nome_arquivo, 200) || 'planilha.xlsx',
+    linhas,
+    filiais,
+    assinatura: typeof b.assinatura === 'string' ? b.assinatura.slice(0, 64) : null,
+  };
+}
+
+function assinaturaAparelhos(p) {
+  const conteudo = JSON.stringify([
+    p.filiais.map((f) => [f.chave, f.situacao, f.filial_id]),
+    p.novos.map((n) => [n.imei, n.serial, n.modelo, n.filial_id]),
+    [...p.alterados, ...p.transferidos].map((a) => [a.aparelho_id, a.novo.serial, a.novo.modelo, a.novo.filial_id]),
+  ]);
+  return crypto.createHash('sha256').update(conteudo).digest('hex').slice(0, 32);
+}
+
+async function planejarAparelhos(ex, entrada, { bloquear = false } = {}) {
+  const erros = [];
+  const linhas = entrada.linhas.map((l) => {
+    const imei = somenteDigitos(l.imei);
+    let serial = null;
+    let erroSerial = null;
+    try { serial = normalizarSerial(l.serial); } catch (e) { erroSerial = e.message; }
+    return { ...l, imei, serial, erroSerial };
+  });
+  const contar = (campo) => {
+    const mapa = new Map();
+    for (const l of linhas) if (l[campo]) mapa.set(l[campo], [...(mapa.get(l[campo]) || []), l.linha]);
+    return mapa;
+  };
+  const linhasPorImei = contar('imei');
+  const linhasPorSerial = contar('serial');
+  const validas = [];
+  for (const l of linhas) {
+    const falha = (motivo) => erros.push({ linha: l.linha, imei: l.imei || null, serial: l.serial, motivo });
+    if (!l.imei) { falha('Sem IMEI'); continue; }
+    if (l.imei.length !== 15) { falha(`IMEI com ${l.imei.length} dígitos (o correto são 15): confira no aparelho com *#06#`); continue; }
+    if (!imeiValido(l.imei)) { falha('IMEI inválido: o dígito verificador não confere (confira no aparelho com *#06#)'); continue; }
+    if (linhasPorImei.get(l.imei).length > 1) { falha(`IMEI repetido na planilha (linhas ${linhasPorImei.get(l.imei).join(', ')})`); continue; }
+    if (l.erroSerial) { falha(l.erroSerial); continue; }
+    if (l.serial && linhasPorSerial.get(l.serial).length > 1) {
+      falha(`Número de série repetido na planilha (linhas ${linhasPorSerial.get(l.serial).join(', ')})`);
+      continue;
+    }
+    validas.push({ linha: l.linha, imei: l.imei, serial: l.serial, modelo: l.modelo || null, filialTexto: l.filial || '' });
+  }
+
+  const { filiaisPlanilha } = await resolverFiliais(ex, validas, entrada.filiais, {
+    ehAdmin: true, foraDoEscopo: () => false,
+  });
+  const destino = (v) => {
+    const f = filiaisPlanilha.get(chaveTexto(v.filialTexto));
+    if (f.problema) return null;
+    return f.nova ? { id: `nova:${f.chave}`, nome: f.texto } : { id: f.filial_id, nome: f.filial_nome };
+  };
+  const filiaisAlvo = [...filiaisPlanilha.values()].filter((f) => !f.problema && !f.nova).map((f) => f.filial_id);
+
+  // Aparelhos já cadastrados que a planilha alcança (pelo IMEI ou pelo número de série) e os das filiais da planilha.
+  const imeisNaPlanilha = [...linhasPorImei.keys()].filter((i) => i.length === 15);
+  const seriais = [...linhasPorSerial.keys()];
+  const filtro = 'a.imei = ANY($1::text[]) OR upper(a.serial) = ANY($2::text[]) OR a.filial_id = ANY($3::int[])';
+  const params = [imeisNaPlanilha, seriais, filiaisAlvo];
+  if (bloquear) await ex.query(`SELECT a.id FROM aparelhos a WHERE ${filtro} ORDER BY a.id FOR UPDATE`, params);
+  const { rows: existentes } = await ex.query(
+    `SELECT a.id, a.imei, a.serial, a.modelo, a.filial_id, a.situacao, f.nome AS filial_nome
+       FROM aparelhos a JOIN filiais f ON f.id = a.filial_id
+      WHERE ${filtro}
+      ORDER BY a.id`,
+    params,
+  );
+  const porImei = new Map(existentes.map((a) => [a.imei, a]));
+  const porSerial = new Map(existentes.filter((a) => a.serial).map((a) => [a.serial.toUpperCase(), a]));
+
+  const novos = [];
+  const alterados = [];
+  const transferidos = [];
+  let semAlteracao = 0;
+  let aguardandoFilial = 0;
+  for (const v of validas) {
+    const erroLinha = (motivo) => erros.push({ linha: v.linha, imei: v.imei, serial: v.serial, motivo });
+    const d = destino(v);
+    if (!d) { aguardandoFilial++; continue; }
+    const atual = porImei.get(v.imei);
+    if (v.serial) {
+      const dono = porSerial.get(v.serial);
+      if (dono && dono.id !== atual?.id) { erroLinha(`Número de série já cadastrado no aparelho de IMEI ${dono.imei}`); continue; }
+    }
+    const base = { linha: v.linha, imei: v.imei, serial: v.serial, modelo: v.modelo, filial_nome: d.nome };
+    if (!atual) {
+      novos.push({ ...base, filial_id: d.id });
+      continue;
+    }
+    const transferido = d.id !== atual.filial_id;
+    if (transferido && atual.situacao === 'em_uso') {
+      erroLinha(`Aparelho em uso em ${atual.filial_nome}: registre a devolução antes de mudar de filial`);
+      continue;
+    }
+    const mudancas = {};
+    if (v.serial && v.serial !== atual.serial) mudancas.serial = { de: atual.serial, para: v.serial };
+    if (v.modelo && v.modelo !== atual.modelo) mudancas.modelo = { de: atual.modelo, para: v.modelo };
+    if (transferido) mudancas.filial = { de: atual.filial_nome, para: d.nome };
+    const item = {
+      ...base, serial: v.serial || atual.serial, modelo: v.modelo || atual.modelo, aparelho_id: atual.id,
+      situacao: atual.situacao, mudancas,
+      novo: { serial: v.serial || atual.serial, modelo: v.modelo || atual.modelo, filial_id: d.id },
+    };
+    if (transferido) transferidos.push(item);
+    else if (Object.keys(mudancas).length) alterados.push(item);
+    else semAlteracao++;
+  }
+
+  // Cadastrados nas filiais da planilha que não aparecem nela: só relatório (nenhuma baixa automática).
+  const imeisTodos = new Set(linhasPorImei.keys());
+  const ausentes = existentes
+    .filter((a) => filiaisAlvo.includes(a.filial_id) && a.situacao !== 'baixado' && !imeisTodos.has(a.imei))
+    .map((a) => ({ aparelho_id: a.id, imei: a.imei, serial: a.serial, modelo: a.modelo, situacao: a.situacao, filial_nome: a.filial_nome }));
+
+  const plano = {
+    nome_arquivo: entrada.nome_arquivo,
+    linhas_total: entrada.linhas.length,
+    filiais: resumoFiliais(filiaisPlanilha),
+    novos, alterados, transferidos, ausentes, erros,
+    sem_alteracao: semAlteracao,
+    aguardando_filial: aguardandoFilial,
+  };
+  plano.assinatura = assinaturaAparelhos(plano);
+  return plano;
+}
+
+const paraTelaAparelhos = ({ novos, alterados, transferidos, ...resto }) => ({
+  ...resto,
+  novos,
+  alterados: alterados.map(({ novo, ...i }) => i),
+  transferidos: transferidos.map(({ novo, ...i }) => i),
+});
+
+rotasImportacoes.post('/aparelhos/previa', somenteAdmin, async (req, res) => {
+  const entrada = lerEntradaAparelhos(req.body);
+  res.json(paraTelaAparelhos(await planejarAparelhos({ query }, entrada)));
+});
+
+rotasImportacoes.post('/aparelhos', somenteAdmin, async (req, res) => {
+  const entrada = lerEntradaAparelhos(req.body);
+  const resultado = await transacao(async (client) => {
+    await client.query('SELECT pg_advisory_xact_lock($1)', [TRAVA_IMPORTACAO]);
+    const plano = await planejarAparelhos(client, entrada, { bloquear: true });
+    if (entrada.assinatura !== plano.assinatura) {
+      throw erro(409, 'O cadastro mudou desde a prévia (outra importação ou edição). Confira a nova prévia antes de confirmar.', { codigo: 'PREVIA_DESATUALIZADA' });
+    }
+    if (!plano.novos.length && !plano.alterados.length && !plano.transferidos.length) {
+      throw erro(400, 'Nada a importar: confira as filiais pendentes e as linhas com erro.');
+    }
+    const idsNovas = await criarFiliaisNovas(client, req, plano.filiais);
+    const filialReal = (id) => (typeof id === 'string' ? idsNovas.get(id) : id);
+    for (const n of plano.novos) {
+      await client.query(
+        "INSERT INTO aparelhos (imei, serial, modelo, filial_id, situacao) VALUES ($1, $2, $3, $4, 'disponivel')",
+        [n.imei, n.serial, n.modelo, filialReal(n.filial_id)],
+      );
+    }
+    for (const a of [...plano.alterados, ...plano.transferidos]) {
+      await client.query(
+        'UPDATE aparelhos SET serial = $1, modelo = $2, filial_id = $3, atualizado_em = now() WHERE id = $4',
+        [a.novo.serial, a.novo.modelo, filialReal(a.novo.filial_id), a.aparelho_id],
+      );
+    }
+    const filialIds = [...new Set(plano.filiais.filter((f) => f.filial_id && f.situacao !== 'pendente').map((f) => f.filial_id))];
+    const enxuto = (i) => ({ imei: i.imei, serial: i.serial, modelo: i.modelo, filial: i.filial_nome, ...(i.mudancas ? { mudancas: i.mudancas } : {}) });
+    const detalhes = {
+      filiais: plano.filiais.map(({ texto, filial_nome, situacao }) => ({ texto, filial: filial_nome, situacao })),
+      novos: plano.novos.map(enxuto),
+      alterados: plano.alterados.map(enxuto),
+      transferidos: plano.transferidos.map(enxuto),
+      ausentes: plano.ausentes.map(({ aparelho_id, ...a }) => a),
+    };
+    const { rows: [imp] } = await client.query(
+      `INSERT INTO importacoes (tipo, nome_arquivo, linhas_total, inseridas, atualizadas, com_erro, erros, usuario_id,
+                                filial_ids, transferidos, sem_alteracao, detalhes)
+       VALUES ('aparelhos', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+       RETURNING id, criado_em`,
+      [plano.nome_arquivo, plano.linhas_total, plano.novos.length, plano.alterados.length + plano.transferidos.length,
+        plano.erros.length, JSON.stringify(plano.erros), req.usuario.id, filialIds, plano.transferidos.length,
+        plano.sem_alteracao, JSON.stringify(detalhes)],
+    );
+    await auditar(req, 'importar', 'importacao', imp.id, {
+      tipo: 'aparelhos', arquivo: plano.nome_arquivo, filiais: plano.filiais.map((f) => f.filial_nome || f.texto),
+      novos: plano.novos.length, atualizados: plano.alterados.length + plano.transferidos.length, erros: plano.erros.length,
+    }, client);
+    return { id: imp.id, criado_em: imp.criado_em, ...paraTelaAparelhos(plano) };
+  });
+  res.status(201).json(resultado);
+});
+
 // Histórico. O gestor de uma filial vê só as importações que tocaram apenas a filial dele.
 rotasImportacoes.get('/', async (req, res) => {
   const { limite, deslocamento } = paginacao(req.query);
   const escopo = filialDoEscopo(req);
-  const where = escopo === null ? '' : 'WHERE i.filial_ids <@ ARRAY[$1]::int[] AND cardinality(i.filial_ids) > 0';
-  const params = escopo === null ? [] : [escopo];
+  const condicoes = [];
+  const params = [];
+  if (escopo !== null) {
+    params.push(escopo);
+    condicoes.push(`i.filial_ids <@ ARRAY[$${params.length}]::int[] AND cardinality(i.filial_ids) > 0`);
+  }
+  if (req.query.tipo === 'aparelhos' || req.query.tipo === 'colaboradores') {
+    params.push(req.query.tipo);
+    condicoes.push(`i.tipo = $${params.length}`);
+  }
+  const where = condicoes.length ? `WHERE ${condicoes.join(' AND ')}` : '';
   const total = await query(`SELECT count(*)::int AS n FROM importacoes i ${where}`, params);
   const { rows } = await query(
     `SELECT i.id, i.tipo, i.nome_arquivo, i.linhas_total, i.inseridas, i.atualizadas, i.com_erro, i.desligados,

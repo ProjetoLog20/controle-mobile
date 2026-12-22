@@ -35,6 +35,8 @@ export function ModalAparelho({ aparelho, aoFechar, aoSalvar }) {
   const restrito = Boolean(usuario.filial_id) && usuario.perfil !== 'admin';
   const emUso = aparelho?.situacao === 'em_uso';
   const [imei, setImei] = useState(aparelho?.imei || '');
+  const [serial, setSerial] = useState(aparelho?.serial || '');
+  const [modelo, setModelo] = useState(aparelho?.modelo || '');
   const [filial, setFilial] = useState(
     aparelho ? String(aparelho.filial_id) : (restrito ? String(usuario.filial_id) : ''),
   );
@@ -49,7 +51,9 @@ export function ModalAparelho({ aparelho, aoFechar, aoSalvar }) {
     const v = validarImei(imei);
     if (v.erro) return setErro(v.erro);
     if (!filial) return setErro('Selecione a filial.');
-    const corpo = { imei: v.imei, filial_id: Number(filial), situacao, observacao: observacao.trim() };
+    const corpo = {
+      imei: v.imei, serial: serial.trim(), modelo: modelo.trim(), filial_id: Number(filial), situacao, observacao: observacao.trim(),
+    };
     setEnviando(true);
     try {
       const salvo = novo
@@ -92,6 +96,17 @@ export function ModalAparelho({ aparelho, aoFechar, aoSalvar }) {
             autoFocus
             required
           />
+        </Campo>
+        <Campo rotulo="Número de série (opcional)" ajuda="Serial do fabricante, como aparece na caixa ou em Configurações › Sobre o telefone.">
+          <input
+            className="mono"
+            value={serial}
+            onChange={(e) => setSerial(e.target.value.toUpperCase())}
+            maxLength={40}
+          />
+        </Campo>
+        <Campo rotulo="Modelo (opcional)">
+          <input value={modelo} onChange={(e) => setModelo(e.target.value)} maxLength={80} placeholder="Ex.: GALAXY A17 - 128GB" />
         </Campo>
         <div className="linha">
           <Campo rotulo="Filial">
@@ -209,9 +224,12 @@ export default function Aparelhos() {
           <div className="sub">Celulares por filial, identificados pelo IMEI.</div>
         </div>
         {podeEditar && (
-          <button type="button" className="btn" onClick={() => { setAviso(null); setEditando(null); }}>
-            Novo aparelho
-          </button>
+          <div className="botoes">
+            {ehAdmin && <Link to="/importacoes/aparelhos" className="btn secundario">Importar planilha</Link>}
+            <button type="button" className="btn" onClick={() => { setAviso(null); setEditando(null); }}>
+              Novo aparelho
+            </button>
+          </div>
         )}
       </div>
 
@@ -230,7 +248,7 @@ export default function Aparelhos() {
             type="search"
             value={busca}
             onChange={(e) => setBusca(e.target.value)}
-            placeholder="IMEI, nome ou matrícula do colaborador"
+            placeholder="IMEI, série, modelo, nome ou matrícula"
           />
         </Campo>
       </div>
@@ -252,6 +270,8 @@ export default function Aparelhos() {
               <thead>
                 <tr>
                   <th>IMEI</th>
+                  <th>Número de série</th>
+                  <th>Modelo</th>
                   <th>Filial</th>
                   <th>Situação</th>
                   <th>Colaborador atual</th>
@@ -263,6 +283,8 @@ export default function Aparelhos() {
                 {itens.map((a) => (
                   <tr key={a.id}>
                     <td><Link to={`/aparelhos/${a.id}`}><Imei valor={a.imei} /></Link></td>
+                    <td className="mono">{a.serial || <span className="suave">—</span>}</td>
+                    <td>{a.modelo || <span className="suave">—</span>}</td>
                     <td>{a.filial_codigo} – {a.filial_nome}</td>
                     <td><SeloSituacao situacao={a.situacao} /></td>
                     <td>
