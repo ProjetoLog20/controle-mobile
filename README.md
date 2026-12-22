@@ -55,7 +55,8 @@ Todas estão em [.env.example](.env.example).
 
 | Variável | Obrigatória | Descrição |
 | --- | :-: | --- |
-| `DATABASE_URL` | ✔ | PostgreSQL. No portal, preenchida automaticamente. SSL só com `sslmode=require`. |
+| `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | ✔ (ou `DATABASE_URL`) | PostgreSQL em partes, sem SSL. No portal, preenchidas automaticamente com o banco do servidor. `DB_PORT` padrão 5432. |
+| `DATABASE_URL` | — | Alternativa às `DB_*`: URL completa, com prioridade quando preenchida. SSL só com `sslmode=require` (use para banco fora do servidor). |
 | `SESSION_SECRET` | ✔ | Segredo da sessão; no portal, gerado em `segredos`. |
 | `ADMIN_INICIAL_LOGIN`, `ADMIN_INICIAL_NOME`, `ADMIN_INICIAL_SENHA` | ✔ no 1º início | Primeiro administrador. |
 | `PORT` | — | Porta interna (padrão 8080). |
@@ -72,13 +73,15 @@ Requisitos: Node.js 22 e Docker (para o PostgreSQL 17).
 
 ```bash
 # 1. PostgreSQL 17 com um usuário comum (não superusuário), como no servidor
-docker run -d --name pg-controle-mobile -e POSTGRES_PASSWORD=dev -p 5432:5432 postgres:17
-docker exec pg-controle-mobile psql -U postgres -c "CREATE ROLE app_controle_mobile LOGIN PASSWORD 'dev'"
+PG_SENHA="$(openssl rand -hex 16)"   # senha só desta máquina; anote para o .env
+docker run -d --name pg-controle-mobile -e POSTGRES_PASSWORD="$PG_SENHA" -p 5432:5432 postgres:17
+docker exec pg-controle-mobile psql -U postgres -c "CREATE ROLE app_controle_mobile LOGIN PASSWORD '$PG_SENHA'"
 docker exec pg-controle-mobile psql -U postgres -c "CREATE DATABASE controle_mobile OWNER app_controle_mobile ENCODING 'UTF8' TEMPLATE template0"
 
 # 2. Configuração local (o .env não vai para o Git)
 cp .env.example .env
-#    DATABASE_URL=postgresql://app_controle_mobile:dev@127.0.0.1:5432/controle_mobile?sslmode=disable
+#    DB_HOST=127.0.0.1  DB_NAME=controle_mobile  DB_USER=app_controle_mobile  DB_PASSWORD=<senha do passo 1>
+#    (ou DATABASE_URL=postgresql://app_controle_mobile:{PG_SENHA}@127.0.0.1:5432/controle_mobile?sslmode=disable)
 #    SESSION_SECRET=<texto aleatório longo>
 #    ADMIN_INICIAL_SENHA=<senha temporária>
 #    UPLOADS_DIR=./uploads
@@ -97,7 +100,7 @@ Para testar como em produção: `npm run build` e depois `npm run dev:api`, que 
 ```bash
 docker build -t controle-mobile .
 docker run --rm -p 8080:8080 \
-  -e DATABASE_URL="postgresql://app_controle_mobile:dev@host.docker.internal:5432/controle_mobile?sslmode=disable" \
+  -e DB_HOST=host.docker.internal -e DB_NAME=controle_mobile -e DB_USER=app_controle_mobile -e DB_PASSWORD="$PG_SENHA" \
   -e SESSION_SECRET="$(openssl rand -hex 32)" \
   -e ADMIN_INICIAL_LOGIN=admin -e ADMIN_INICIAL_NOME=Administrador -e ADMIN_INICIAL_SENHA=TrocarNoPrimeiroAcesso \
   -v controle-mobile-uploads:/app/uploads \
@@ -109,11 +112,14 @@ curl -i http://127.0.0.1:8080/api/health
 
 1. **Repositório (R13):** código no GitHub do criador, branch `main` sempre publicável (sem `git push --force`), com `fatura.ti@log20.com.br` como colaborador. A LOG20 faz o fork na conta dela; o portal instala a partir do fork.
 2. **Nova solução:** no portal, **Soluções → Nova solução**, informe o repositório (o fork). O assistente lê o Dockerfile e o `.env.example` e monta o manifesto. O sugerido está em [docs/portal-solucao.toml](docs/portal-solucao.toml); a porta pública é definida pelo assistente.
+   - Marque **Usar o banco PostgreSQL do servidor** (aparece porque o sistema lê `DB_HOST`, `DB_NAME`, `DB_USER` e `DB_PASSWORD`). Deixe `DATABASE_URL` vazia.
+   - Em **Variáveis fixas, volumes e segredos gerados**, preencha o campo de volumes com `uploads=/app/uploads`. Num repositório com Dockerfile o assistente não detecta volumes, e sem essa linha os termos em PDF se perdem a cada atualização.
+   - O aviso **Força HTTPS** é esperado: aparece em todo código que usa o helmet, e aqui o helmet já está sem HSTS e sem `upgrade-insecure-requests` (R11).
 3. **Configurações antes de iniciar:**
    - `ADMIN_INICIAL_LOGIN`, `ADMIN_INICIAL_NOME`, `ADMIN_INICIAL_SENHA` (mínimo 8 caracteres; troca obrigatória no primeiro acesso);
    - na homologação, `AMBIENTE_ROTULO = HOMOLOGAÇÃO`; em produção, vazio;
    - confira que o ambiente tem `TZ = America/Sao_Paulo` (ou nenhum `TZ`) e o volume `uploads` em `/app/uploads`.
-   O banco (`DATABASE_URL`), o `SESSION_SECRET` e o volume são criados pelo portal e entram no backup diário.
+   O banco (`DB_*`), o `SESSION_SECRET` e o volume são criados pelo portal e entram no backup diário.
 4. **Instalar e iniciar.** Acompanhe a aba **Logs**: devem aparecer `Migração aplicada: 001_inicial.sql`, `Primeiro administrador criado…` e `Controle de Celulares escutando em 0.0.0.0:8080`.
 5. **Primeiro acesso:** libere o sistema para seu usuário em **Acessos**, abra pelo botão Acessar (login do portal e depois o login do sistema), troque a senha e preencha os dados da empresa em **Modelo do termo**.
 6. **Roteiro de teste sugerido:** criar uma filial, um aparelho e um colaborador; fazer uma entrega e abrir o termo; enviar uma cópia assinada; registrar a devolução; clicar em **Reiniciar** e em **Atualizar** no portal e conferir que os termos continuam lá (volume) e que o admin não foi recriado.
@@ -124,7 +130,8 @@ curl -i http://127.0.0.1:8080/api/health
 | --- | --- |
 | Falha na construção | Log da construção (`npm ci`/`vite build`). Não houve `docker build` antes da primeira publicação. |
 | Container reinicia com `A pasta de arquivos … não aceita gravação` | Volume `uploads` montado em `/app/uploads`. |
-| `Variável de ambiente obrigatória ausente` | `DATABASE_URL` e `SESSION_SECRET` (o portal preenche ao declarar `[banco]` e `segredos`). |
+| `Banco não configurado: preencha DATABASE_URL ou DB_HOST…` | A caixa **Usar o banco PostgreSQL do servidor** não foi marcada; edite a solução, marque e inicie de novo. |
+| `Variável de ambiente obrigatória ausente: SESSION_SECRET` | `SESSION_SECRET` em **Segredos gerados pelo portal**. |
 | Login do sistema não aceita senha e nunca entra | Veja o log: `SESSAO_HORAS inválido` usa 10 h; senha do admin inicial vem de `ADMIN_INICIAL_SENHA` só no primeiro início. |
 | Tela pede para recarregar (F5) | A sessão do portal venceu; recarregar leva ao login do portal. |
 
@@ -132,6 +139,7 @@ curl -i http://127.0.0.1:8080/api/health
 
 ```
 server/index.js        Express: /api, sessão, saúde, frontend compilado
+server/conexao.js      conexão com o PostgreSQL (DATABASE_URL ou DB_*), usada pelo servidor e pelas migrações
 server/auth.js         login próprio, perfis, escopo por filial, primeiro administrador
 server/termo.js        geração dos termos em PDF a partir do modelo
 server/rotas/          filiais, aparelhos, colaboradores, vínculos, termos, modelo, usuários, auditoria, painel

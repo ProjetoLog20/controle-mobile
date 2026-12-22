@@ -1,21 +1,12 @@
-// Pool do PostgreSQL do servidor (R5): DATABASE_URL, SSL só com sslmode=require, no máximo 8 conexões.
+// Pool do PostgreSQL do servidor (R5): conexão de conexao.js (DATABASE_URL ou DB_*), no máximo 8 conexões.
 import pg from 'pg';
 import { config } from './config.js';
 
 // Colunas "date" voltam como texto AAAA-MM-DD, sem conversão de fuso.
 pg.types.setTypeParser(1082, (v) => v);
 
-// O sslmode sai da URL e vira a opção ssl explícita: se ficasse na URL, o driver o trataria como
-// verify-full e ignoraria o rejectUnauthorized (falha com certificado autoassinado).
-export function opcoesConexao(databaseUrl) {
-  const url = new URL(databaseUrl);
-  const exigeSsl = url.searchParams.get('sslmode') === 'require';
-  url.searchParams.delete('sslmode');
-  return { connectionString: url.toString(), ssl: exigeSsl ? { rejectUnauthorized: false } : false };
-}
-
 export const pool = new pg.Pool({
-  ...opcoesConexao(config.databaseUrl),
+  ...config.banco,
   max: 8,
   idleTimeoutMillis: 30000,
 });

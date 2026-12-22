@@ -1,5 +1,6 @@
 // Toda configuração vem de variáveis de ambiente (R8). Lista completa em .env.example.
 import path from 'node:path';
+import { opcoesBanco } from './conexao.js';
 
 function obrigatoria(nome) {
   const valor = process.env[nome];
@@ -8,6 +9,15 @@ function obrigatoria(nome) {
     process.exit(1);
   }
   return valor;
+}
+
+function banco() {
+  try {
+    return opcoesBanco();
+  } catch (e) {
+    console.error(e.message);
+    process.exit(1);
+  }
 }
 
 const booleano = (nome) => String(process.env[nome] || 'false').trim().toLowerCase() === 'true';
@@ -24,7 +34,7 @@ function horasSessao() {
 
 export const config = {
   porta: Number(process.env.PORT || 8080),
-  databaseUrl: obrigatoria('DATABASE_URL'),
+  banco: banco(),
   sessionSecret: obrigatoria('SESSION_SECRET'),
   cookieSeguro: booleano('COOKIE_SEGURO'),
   confiarUsuarioPortal: booleano('CONFIAR_USUARIO_PORTAL'),

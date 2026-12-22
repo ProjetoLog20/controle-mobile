@@ -4,20 +4,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
+import { opcoesBanco } from '../server/conexao.js';
 
-if (!process.env.DATABASE_URL) {
-  console.error('DATABASE_URL não definida.');
+// DATABASE_URL ou DB_HOST/DB_PORT/DB_NAME/DB_USER/DB_PASSWORD; SSL só com sslmode=require (R5).
+let opcoes;
+try {
+  opcoes = opcoesBanco();
+} catch (e) {
+  console.error(e.message);
   process.exit(1);
 }
-
-// SSL só com sslmode=require (R5). O parâmetro sai da URL para o driver respeitar o rejectUnauthorized.
-const url = new URL(process.env.DATABASE_URL);
-const exigeSsl = url.searchParams.get('sslmode') === 'require';
-url.searchParams.delete('sslmode');
-const client = new pg.Client({
-  connectionString: url.toString(),
-  ssl: exigeSsl ? { rejectUnauthorized: false } : false,
-});
+const client = new pg.Client(opcoes);
 
 for (let i = 1; ; i++) {
   try {

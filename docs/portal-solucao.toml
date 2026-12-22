@@ -11,8 +11,8 @@ responsavel = "TI LOG20"
 segredos = ["SESSION_SECRET"]
 
 [build]
-# Preencher com o fork da LOG20 (ex.: https://github.com/ProjetoLog20/controle-mobile.git), sem usuário nem senha.
-repositorio = "https://github.com/<conta>/controle-mobile.git"
+# Repositório na conta da LOG20, sem usuário nem senha.
+repositorio = "https://github.com/ProjetoLog20/controle-mobile.git"
 ref = "main"
 
 [execucao]
@@ -31,14 +31,49 @@ uploads = "/app/uploads"
 [banco]
 tipo = "postgres"
 
+# Conexão em partes: é a forma que o assistente "Nova solução" reconhece num repositório com Dockerfile.
 [banco.configuracoes]
-DATABASE_URL = "{db_url}?sslmode=disable"
+DB_HOST = "{db_host}"
+DB_PORT = "{db_porta}"
+DB_NAME = "{db_nome}"
+DB_USER = "{db_usuario}"
+DB_PASSWORD = "{db_senha}"
+
+[[configuracoes]]
+nome = "DB_HOST"
+rotulo = "Banco: servidor"
+tipo = "texto"
+ajuda = "Preenchido pelo portal com o banco do servidor no primeiro início."
+
+[[configuracoes]]
+nome = "DB_PORT"
+rotulo = "Banco: porta"
+tipo = "texto"
+ajuda = "Preenchido pelo portal com o banco do servidor no primeiro início."
+
+[[configuracoes]]
+nome = "DB_NAME"
+rotulo = "Banco: nome"
+tipo = "texto"
+ajuda = "Preenchido pelo portal com o banco do servidor no primeiro início."
+
+[[configuracoes]]
+nome = "DB_USER"
+rotulo = "Banco: usuário"
+tipo = "texto"
+ajuda = "Preenchido pelo portal com o banco do servidor no primeiro início."
+
+[[configuracoes]]
+nome = "DB_PASSWORD"
+rotulo = "Banco: senha"
+tipo = "segredo"
+ajuda = "Preenchido pelo portal com o banco do servidor no primeiro início."
 
 [[configuracoes]]
 nome = "DATABASE_URL"
-rotulo = "Banco PostgreSQL"
+rotulo = "Banco em URL (opcional)"
 tipo = "segredo"
-ajuda = "Preenchido pelo portal com o banco do servidor no primeiro início."
+ajuda = "Deixe vazio para usar o banco do servidor (DB_*). Preencha só para usar outro banco; tem prioridade e usa SSL com sslmode=require."
 
 [[configuracoes]]
 nome = "ADMIN_INICIAL_LOGIN"
