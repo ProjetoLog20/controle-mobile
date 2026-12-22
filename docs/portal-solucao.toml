@@ -1,0 +1,89 @@
+# Manifesto sugerido para o Portal de Soluções LOG20.
+# A porta pública (porta_host) é definida pelo assistente "Nova solução" (R4): não está aqui de propósito.
+# Campos soltos ficam ANTES da primeira [tabela].
+id = "controle-mobile"
+nome = "Controle de Celulares"
+resumo = "Aparelhos por filial, vínculo com colaboradores e termo de responsabilidade em PDF."
+categoria = "Operação"
+descricao = "Cadastro de aparelhos (IMEI) e colaboradores por filial, entrega e devolução com geração automática do termo de responsabilidade e do termo de devolução, controle das cópias assinadas e auditoria."
+versao = "1.0.0"
+responsavel = "TI LOG20"
+segredos = ["SESSION_SECRET"]
+
+[build]
+# Preencher com o fork da LOG20 (ex.: https://github.com/ProjetoLog20/controle-mobile.git), sem usuário nem senha.
+repositorio = "https://github.com/<conta>/controle-mobile.git"
+ref = "main"
+
+[execucao]
+porta_container = 8080
+caminho_saude = "/api/health"
+antes_de_iniciar = ["node", "scripts/migrate.js"]
+
+[execucao.ambiente]
+NODE_ENV = "production"
+TZ = "America/Sao_Paulo"
+UPLOADS_DIR = "/app/uploads"
+
+[execucao.volumes]
+uploads = "/app/uploads"
+
+[banco]
+tipo = "postgres"
+
+[banco.configuracoes]
+DATABASE_URL = "{db_url}?sslmode=disable"
+
+[[configuracoes]]
+nome = "DATABASE_URL"
+rotulo = "Banco PostgreSQL"
+tipo = "segredo"
+ajuda = "Preenchido pelo portal com o banco do servidor no primeiro início."
+
+[[configuracoes]]
+nome = "ADMIN_INICIAL_LOGIN"
+rotulo = "Login do primeiro administrador"
+tipo = "texto"
+obrigatoria = true
+ajuda = "Usado só no primeiro início, se ainda não houver administrador."
+
+[[configuracoes]]
+nome = "ADMIN_INICIAL_NOME"
+rotulo = "Nome do primeiro administrador"
+tipo = "texto"
+ajuda = "Nome exibido no sistema."
+
+[[configuracoes]]
+nome = "ADMIN_INICIAL_SENHA"
+rotulo = "Senha inicial do primeiro administrador"
+tipo = "segredo"
+obrigatoria = true
+ajuda = "Senha temporária (mínimo 8 caracteres); o sistema exige a troca no primeiro acesso."
+
+[[configuracoes]]
+nome = "COOKIE_SEGURO"
+rotulo = "Cookie só por HTTPS"
+tipo = "booleano"
+ajuda = "Ligue apenas se o sistema for acessado exclusivamente por HTTPS."
+
+[[configuracoes]]
+nome = "CONFIAR_USUARIO_PORTAL"
+rotulo = "Registrar conta do portal na auditoria"
+tipo = "booleano"
+ajuda = "Grava na auditoria qual conta do portal estava conectada (cabeçalho X-Portal-Usuario)."
+
+[[configuracoes]]
+nome = "SESSAO_HORAS"
+rotulo = "Horas até a sessão expirar"
+tipo = "texto"
+ajuda = "Número de horas de inatividade até pedir login de novo (ex.: 10 ou 8.5; de 0.25 a 24). Valor inválido usa 10."
+
+[[configuracoes]]
+nome = "AMBIENTE_ROTULO"
+rotulo = "Rótulo do ambiente"
+tipo = "texto"
+ajuda = "Faixa no topo das telas, ex.: HOMOLOGAÇÃO. Deixe vazio em produção."
+
+[recursos]
+memoria = "512m"
+cpus = 0.5

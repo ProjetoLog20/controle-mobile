@@ -1,0 +1,13 @@
+.git
+node_modules
+dist
+uploads
+.env
+.env.*
+!.env.example
+*.log
+*.xlsx
+*.xls
+*.csv
+*.sqlite
+*.dump

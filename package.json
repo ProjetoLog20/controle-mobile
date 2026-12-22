@@ -1,0 +1,36 @@
+{
+  "name": "controle-mobile",
+  "version": "1.0.0",
+  "description": "Controle de celulares corporativos por filial e colaborador, com termo de responsabilidade em PDF.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "vite build",
+    "start": "node scripts/migrate.js && node server/index.js",
+    "migrate": "node scripts/migrate.js",
+    "dev:migrate": "node --env-file-if-exists=.env scripts/migrate.js",
+    "dev:api": "node --env-file-if-exists=.env --watch server/index.js",
+    "dev:web": "vite"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "connect-pg-simple": "^10.0.0",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
+    "express-session": "^1.19.0",
+    "helmet": "^9.0.0",
+    "multer": "^2.5.0",
+    "pdfkit": "^0.21.0",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.3.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.8",
+    "vite": "^8.4.5"
+  }
+}

@@ -1,0 +1,29 @@
+# Dependências e build
+node_modules/
+dist/
+
+# Arquivos gerados (termos em PDF, cópias assinadas)
+uploads/
+
+# Segredos e configuração local (R9)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+credentials.json
+
+# Dados reais: planilhas e bancos nunca vão para o Git (R9)
+*.xlsx
+*.xls
+*.csv
+*.sqlite
+*.dump
+*.sql.gz
+
+# Diversos
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
