@@ -217,9 +217,12 @@ export default function Colaboradores() {
           <div className="sub">Motoristas e demais colaboradores que podem receber aparelho.</div>
         </div>
         {podeEditar && (
-          <button type="button" className="btn" onClick={() => { setMensagem(null); setEditando('novo'); }}>
-            Novo colaborador
-          </button>
+          <div className="botoes">
+            <Link to="/importacoes/colaboradores" className="btn secundario">Importar planilha</Link>
+            <button type="button" className="btn" onClick={() => { setMensagem(null); setEditando('novo'); }}>
+              Novo colaborador
+            </button>
+          </div>
         )}
       </div>
 

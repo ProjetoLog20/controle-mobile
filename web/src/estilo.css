@@ -194,3 +194,9 @@ input:disabled, select:disabled { background: var(--neutro-claro); }
   .conteudo { padding: 16px; }
   .detalhes { grid-template-columns: 1fr; }
 }
+
+/* Importação de planilhas */
+.secao-importacao { margin-top: 12px; }
+.secao-importacao > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+.secao-importacao .tabela-wrap { margin-top: 6px; max-height: 420px; overflow: auto; }
+.lista-pendencias { margin: 6px 0; padding-left: 20px; }

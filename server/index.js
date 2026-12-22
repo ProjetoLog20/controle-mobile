@@ -8,12 +8,13 @@ import helmet from 'helmet';
 import { config } from './config.js';
 import { pool, aguardarBanco } from './db.js';
 import {
-  carregarUsuario, criarAdminInicial, exigirLogin, middlewareSessao, protecaoCsrf, rotasAuth, somenteAdmin,
+  carregarUsuario, criarAdminInicial, exigirLogin, middlewareSessao, podeEditar, protecaoCsrf, rotasAuth, somenteAdmin,
 } from './auth.js';
 import { ErroHttp } from './util.js';
 import { rotasFiliais } from './rotas/filiais.js';
 import { rotasAparelhos } from './rotas/aparelhos.js';
 import { rotasColaboradores } from './rotas/colaboradores.js';
+import { rotasImportacoes } from './rotas/importacoes.js';
 import { rotasVinculos } from './rotas/vinculos.js';
 import { rotasTermos } from './rotas/termos.js';
 import { rotasModeloTermo } from './rotas/modelo-termo.js';
@@ -51,7 +52,10 @@ app.get('/api/health', async (_req, res) => {
   }
 });
 
-app.use(express.json({ limit: '1mb' }));
+// A importação recebe as linhas da planilha (só as colunas usadas): ela lê o corpo, com limite maior, depois
+// do login e da permissão; as demais rotas, aqui, com 1 MB.
+const jsonPadrao = express.json({ limit: '1mb' });
+app.use((req, res, next) => (req.path.toLowerCase().startsWith('/api/importacoes') ? next() : jsonPadrao(req, res, next)));
 app.use('/api', middlewareSessao(), protecaoCsrf, carregarUsuario);
 
 // Conta do portal conectada: usada só na auditoria. O login próprio continua obrigatório (R2).
@@ -69,6 +73,7 @@ app.use('/api/colaboradores', rotasColaboradores);
 app.use('/api/vinculos', rotasVinculos);
 app.use('/api/termos', rotasTermos);
 app.use('/api/modelo-termo', rotasModeloTermo);
+app.use('/api/importacoes', podeEditar, express.json({ limit: '5mb' }), rotasImportacoes);
 app.use('/api/usuarios', somenteAdmin, rotasUsuarios);
 app.use('/api/auditoria', somenteAdmin, rotasAuditoria);
 app.use('/api', (_req, res) => res.status(404).json({ erro: 'Rota não encontrada.' }));

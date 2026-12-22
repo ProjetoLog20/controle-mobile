@@ -156,7 +156,7 @@ rotasColaboradores.put('/:id', podeEditar, async (req, res) => {
     await conferirDuplicidade(c, id, client);
     const { rows } = await client.query(
       `UPDATE colaboradores SET matricula = $1, nome = $2, cpf = $3, funcao = $4, filial_id = $5, ativo = $6,
-              atualizado_em = now()
+              desligado_em = CASE WHEN $6 THEN NULL ELSE coalesce(desligado_em, now()) END, atualizado_em = now()
         WHERE id = $7 RETURNING *`,
       [c.matricula, c.nome, c.cpf, c.funcao, c.filial_id, c.ativo, id],
     );

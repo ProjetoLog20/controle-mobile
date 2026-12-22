@@ -55,7 +55,12 @@ export default function ColaboradorDetalhe() {
           A entrega de mais um aparelho exige justificativa.
         </Aviso>
       )}
-      {!c.ativo && (
+      {!c.ativo && ativos.length > 0 && (
+        <Aviso tipo="alerta">
+          Colaborador desligado com {ativos.length === 1 ? 'aparelho em uso' : `${ativos.length} aparelhos em uso`}: recolha e registre a devolução.
+        </Aviso>
+      )}
+      {!c.ativo && ativos.length === 0 && (
         <Aviso tipo="info">Colaborador inativo: não pode receber aparelho.</Aviso>
       )}
 
@@ -73,7 +78,10 @@ export default function ColaboradorDetalhe() {
           <dt>Filial</dt>
           <dd>{c.filial_codigo} – {c.filial_nome}</dd>
           <dt>Situação</dt>
-          <dd>{c.ativo ? <Selo tipo="sucesso">Ativo</Selo> : <Selo>Inativo</Selo>}</dd>
+          <dd>
+            {c.ativo ? <Selo tipo="sucesso">Ativo</Selo> : <Selo>Inativo</Selo>}
+            {!c.ativo && c.desligado_em && <span className="suave"> desde {formatarDataHora(c.desligado_em)}</span>}
+          </dd>
           <dt>Aparelhos em uso</dt>
           <dd>
             {ativos.length === 0 ? <span className="suave">Nenhum</span> : ativos.map((v) => (

@@ -17,6 +17,7 @@ import Termos from './paginas/Termos.jsx';
 import ModeloTermo from './paginas/ModeloTermo.jsx';
 import Usuarios from './paginas/Usuarios.jsx';
 import Auditoria from './paginas/Auditoria.jsx';
+import ImportarColaboradores from './paginas/ImportarColaboradores.jsx';
 
 const ContextoSessao = createContext(null);
 
@@ -27,7 +28,7 @@ export function useSessao() {
 }
 
 function Menu() {
-  const { usuario, ehAdmin, sair } = useSessao();
+  const { usuario, ehAdmin, podeEditar, sair } = useSessao();
   const navegar = useNavigate();
   return (
     <aside className="lateral">
@@ -42,7 +43,8 @@ function Menu() {
         <NavLink to="/termos">Termos</NavLink>
         <div className="grupo">Cadastros</div>
         <NavLink to="/aparelhos">Aparelhos</NavLink>
-        <NavLink to="/colaboradores">Colaboradores</NavLink>
+        <NavLink to="/colaboradores" end>Colaboradores</NavLink>
+        {podeEditar && <NavLink to="/importacoes/colaboradores">Importar colaboradores</NavLink>}
         <NavLink to="/filiais">Filiais</NavLink>
         {ehAdmin && (
           <>
@@ -136,6 +138,7 @@ export default function App() {
             <Route path="/vinculos/novo" element={<SoEditor><NovoVinculo /></SoEditor>} />
             <Route path="/vinculos/:id" element={<VinculoDetalhe />} />
             <Route path="/termos" element={<Termos />} />
+            <Route path="/importacoes/colaboradores" element={<SoEditor><ImportarColaboradores /></SoEditor>} />
             <Route path="/trocar-senha" element={<TrocarSenha aoConcluir={carregarUsuario} />} />
             <Route path="/usuarios" element={<SoAdmin><Usuarios /></SoAdmin>} />
             <Route path="/modelo-termo" element={<SoAdmin><ModeloTermo /></SoAdmin>} />

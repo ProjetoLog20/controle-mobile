@@ -7,7 +7,8 @@ Controle dos celulares corporativos da LOG20 por filial e por colaborador. O sis
 - Envio da **cópia assinada** (PDF, JPG ou PNG digitalizado) e acompanhamento dos termos pendentes.
 - **Modelo do termo** editável pelo administrador, com campos automáticos (`{{colaborador.nome}}`, `{{aparelho.imei}}`…) e pré-visualização.
 - **Auditoria** de todas as alterações importantes.
-- *Próxima etapa:* importação das planilhas de aparelhos e de colaboradores por filial (a tabela `importacoes` já existe).
+- **Importação da planilha de colaboradores do RH** (.xlsx), sincronizada pela matrícula, com prévia antes de gravar e histórico.
+- *Próxima etapa:* importação da planilha de aparelhos (IMEI por filial), só para o administrador.
 
 ## Tecnologia (R1)
 
@@ -22,6 +23,8 @@ Escolha do criador: **Node.js 22 + Express 5**, com frontend **React + Vite** co
 | Cadastrar e editar aparelhos e colaboradores | ✔ | ✔ | — |
 | Registrar entrega (vínculo) e devolução | ✔ | ✔ | — |
 | Enviar cópia assinada e gerar o termo de novo (se ainda não assinado) | ✔ | ✔ | — |
+| Importar a planilha de colaboradores (gestor com filial: só a da própria filial) | ✔ | ✔ | — |
+| Na importação, associar filial da planilha a outra do cadastro ou cadastrar filial nova | ✔ | — | — |
 | Excluir aparelho ou colaborador que **nunca** teve vínculo | ✔ | — | — |
 | Cadastrar e editar filiais | ✔ | — | — |
 | Usuários, modelo do termo e auditoria | ✔ | — | — |
@@ -36,10 +39,33 @@ Escolha do criador: **Node.js 22 + Express 5**, com frontend **React + Vite** co
 - Um aparelho só pode ter **um vínculo ativo**.
 - Em regra, **um aparelho por colaborador**. Entregar um segundo aparelho exige justificativa, que fica registrada no vínculo e na auditoria.
 - A situação **Em uso** muda só pelo vínculo. Na devolução, escolhe-se a nova situação: Disponível, Manutenção ou Baixado.
-- Aparelho em uso não troca de filial. Colaborador com aparelho não troca de filial nem pode ser desativado: registre a devolução antes.
+- Aparelho em uso não troca de filial. Na edição manual, colaborador com aparelho não troca de filial nem pode ser desativado: registre a devolução antes. A importação da planilha do RH é a exceção, porque reflete o que já aconteceu (veja "Importação de colaboradores").
 - Termos numerados: `TE-AAAA-NNNNN` (entrega) e `TD-AAAA-NNNNN` (devolução). A numeração é sequencial, mas pode pular números quando uma operação é recusada.
 - Mudanças no modelo valem para os termos novos. Um termo ainda sem cópia assinada pode ser **gerado de novo** com o modelo atual, mantendo o número.
 - O IMEI é validado (15 dígitos e dígito verificador). O CPF é opcional e, quando informado, também é validado.
+
+## Importação de colaboradores
+
+A planilha de colaboradores do RH vem sempre completa: todos os que estão trabalhando na filial. Por isso a importação **sincroniza**: não apaga a tabela nem recarrega tudo do zero, o que destruiria o histórico de vínculos e termos.
+
+- **Leitura no navegador (LGPD):** o arquivo é lido no computador de quem importa. Ao servidor vão só as colunas `MATR`, `COLABORADOR`, `CPF`, `FUNCAO` e `FILIAL`, e se `DEMISSAO` está preenchida. Salário, endereço, dados bancários, filiação etc. não saem do computador, e o arquivo não é guardado.
+- **Cabeçalho:** procurado nas primeiras 30 linhas, sem diferenciar maiúsculas e acentos. Também aceita `MATRICULA`, `NOME`, `CARGO` e `UNIDADE`.
+- **CPF:** pontos, traços e espaços são removidos. Com 9 ou 10 dígitos, completa com zeros à esquerda (o Excel "come" o zero quando a célula é número). O CPF é validado pelos dígitos verificadores.
+- **Por matrícula** (única por colaborador), dentro das filiais da planilha:
+
+| Situação | O que acontece |
+| --- | --- |
+| Matrícula nova | Cadastra o colaborador. |
+| Matrícula existente | Atualiza nome, CPF e função; se veio em outra filial, transfere. Célula vazia não apaga o que já está cadastrado. |
+| Ativo na filial e fora da planilha, ou com `DEMISSAO` preenchida | **Desliga** (inativo, com data de desligamento). Cadastro, vínculos e termos são mantidos. |
+| Desligado que volta na planilha | Reativa. |
+| Linha com problema (sem matrícula, CPF inválido, matrícula ou CPF repetidos, CPF de outra matrícula) | Fica de fora e aparece na lista de erros. A matrícula dela não é desligada. |
+
+- **Filial:** reconhecida pelo nome ou pelo código cadastrado, sem diferenciar maiúsculas, acentos, espaços e hífens. Filial não reconhecida fica pendente: o administrador a associa a uma filial do cadastro ou a cadastra ali mesmo, e o gestor pede ao administrador.
+- **Aparelhos:** desligado ou transferido com aparelho em uso aparece em **Aparelhos a acompanhar**. O vínculo continua ativo até alguém registrar a devolução com o termo.
+- **Proteção contra planilha errada:** tudo passa por uma prévia. Se a importação for desligar 5 ou mais colaboradores e mais de 20% dos ativos de uma filial, exige uma confirmação a mais.
+- **Histórico:** cada importação registra quem, quando, o arquivo e as listas de novos, alterados, transferidos, reativados e desligados (sem CPF), além da auditoria. O gestor vê o histórico da própria filial.
+- **Filiais iniciais (migração 002):** CDR BAHIA, CDD SALVADOR, CDD SAO CRISTOVAO, CDD FOZ DO IGUACU, CDD PRAIA GRANDE, CDS FCO BELTRAO, CDL CAMAÇARI-INTERNALIZAÇÃO (código `CDL CAMACARI`), CDD CASCAVEL, CDD PETROPOLIS, CDD LONDRINA e CDD ARACAJU. Uma filial já cadastrada com o mesmo nome ou código não é duplicada.
 
 > **Modelo do termo:** o texto inicial é provisório, até a LOG20 enviar o modelo oficial. Ele inclui uma cláusula de desconto em folha (art. 462, § 1º, da CLT) que **deve ser validada pelo RH/Jurídico**. Para trocar o texto, entre como administrador e use **Modelo do termo**. Antes do primeiro uso, preencha também os dados da empresa (razão social, CNPJ, endereço, cidade).
 
@@ -140,6 +166,8 @@ curl -i http://127.0.0.1:8080/api/health
 ```
 server/index.js        Express: /api, sessão, saúde, frontend compilado
 server/conexao.js      conexão com o PostgreSQL (DATABASE_URL ou DB_*), usada pelo servidor e pelas migrações
+server/rotas/importacoes.js  importação de colaboradores: prévia, confirmação e histórico
+web/src/planilha.js    leitura do .xlsx no navegador, sem biblioteca externa, e extração das colunas usadas
 server/auth.js         login próprio, perfis, escopo por filial, primeiro administrador
 server/termo.js        geração dos termos em PDF a partir do modelo
 server/rotas/          filiais, aparelhos, colaboradores, vínculos, termos, modelo, usuários, auditoria, painel
