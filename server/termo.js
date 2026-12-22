@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import PDFDocument from 'pdfkit';
 import { config } from './config.js';
 import { formatarCpf, formatarData, dataPorExtenso, hojeIso } from './util.js';
+import { MOTIVOS_DESCONTO, formatarReais } from './descontos.js';
 
 // Campos que podem ser usados no texto do modelo, com a descrição exibida na tela de edição.
 const NAO_INFORMADO = 'não informado';
@@ -30,6 +31,9 @@ export const CAMPOS_MODELO = {
   'vinculo.data_devolucao': 'Data de devolução (dd/mm/aaaa)',
   'vinculo.estado_devolucao': 'Estado do aparelho na devolução',
   'vinculo.observacao_devolucao': 'Observação da devolução',
+  'vinculo.desconto_valor': 'Valor do desconto na devolução (R$)',
+  'vinculo.desconto_motivo': 'Motivo do desconto',
+  'vinculo.desconto_descricao': 'Descrição do desconto',
   'termo.numero': 'Número deste termo',
   'termo.numero_entrega': 'Número do termo de entrega (no termo de devolução)',
   cidade: 'Cidade da assinatura',
@@ -59,6 +63,15 @@ export function montarDados({ modelo, vinculo, numero, tipo, numeroEntrega }) {
     'vinculo.data_devolucao': formatarData(vinculo.data_devolucao),
     'vinculo.estado_devolucao': vinculo.estado_devolucao || 'sem ressalvas',
     'vinculo.observacao_devolucao': vinculo.observacao_devolucao || 'nenhuma',
+    'vinculo.desconto_valor': vinculo.desconto_valor ? formatarReais(vinculo.desconto_valor) : 'sem desconto',
+    'vinculo.desconto_motivo': vinculo.desconto_motivo ? MOTIVOS_DESCONTO[vinculo.desconto_motivo] : 'sem desconto',
+    'vinculo.desconto_descricao': vinculo.desconto_descricao || '',
+    // Não é campo do modelo: o quadro do desconto, impresso no termo de devolução.
+    _desconto: tipo === 'devolucao' && vinculo.desconto_valor ? {
+      valor: formatarReais(vinculo.desconto_valor),
+      motivo: MOTIVOS_DESCONTO[vinculo.desconto_motivo] || vinculo.desconto_motivo,
+      descricao: vinculo.desconto_descricao,
+    } : null,
     'termo.numero': numero,
     'termo.numero_entrega': numeroEntrega || '',
     cidade: modelo.cidade_assinatura,
@@ -159,6 +172,31 @@ export function gerarPdf({ modelo, dados, tipo }) {
       if (!p) continue;
       doc.text(p, MARGEM, doc.y, { width: largura, align: 'justify', lineGap: 1.8 });
       doc.moveDown(0.55);
+    }
+
+    // Desconto registrado na devolução: quadro próprio, para o colaborador assinar ciente.
+    if (dados._desconto) {
+      const d = dados._desconto;
+      const linhasDesconto = [['Valor', d.valor], ['Motivo', d.motivo], ...(d.descricao ? [['Descrição', d.descricao]] : [])];
+      doc.font('Helvetica').fontSize(9.5);
+      const alturasD = linhasDesconto.map(([, v]) => Math.max(15, doc.heightOfString(String(v), { width: larguraValor }) + 4));
+      const ciente = 'O(A) colaborador(a) declara estar ciente do desconto acima.';
+      const alturaCiente = doc.heightOfString(ciente, { width: largura - 20 }) + 6;
+      const alturaD = 22 + alturasD.reduce((t, a) => t + a, 0) + alturaCiente + 6;
+      if (doc.y + alturaD > doc.page.height - doc.page.margins.bottom) doc.addPage();
+      const yD = doc.y + 4;
+      doc.rect(MARGEM, yD, largura, alturaD).lineWidth(0.8).strokeColor('#999').stroke();
+      doc.font('Helvetica-Bold').fontSize(10).fillColor('#000').text('Desconto', MARGEM + 10, yD + 6, { width: largura - 20 });
+      let yl = yD + 22;
+      linhasDesconto.forEach(([rotulo, valor], i) => {
+        doc.font('Helvetica-Bold').fontSize(9).fillColor('#333').text(rotulo, MARGEM + 10, yl, { width: rotuloL });
+        doc.font('Helvetica').fontSize(9.5).fillColor('#000').text(String(valor), MARGEM + 10 + rotuloL, yl, { width: larguraValor });
+        yl += alturasD[i];
+      });
+      doc.font('Helvetica').fontSize(9.5).fillColor('#000').text(ciente, MARGEM + 10, yl + 2, { width: largura - 20 });
+      doc.y = yD + alturaD + 10;
+      doc.x = MARGEM;
+      doc.font('Helvetica').fontSize(10).fillColor('#000');
     }
 
     // Local e data.

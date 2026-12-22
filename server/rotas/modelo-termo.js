@@ -62,6 +62,10 @@ rotasModeloTermo.post('/previa', somenteAdmin, async (req, res) => {
     aparelho_imei: '000000000000000',
     aparelho_serial: 'XXXX0000000',
     aparelho_modelo: 'Modelo de exemplo',
+    // Exemplo de desconto, para a pré-visualização mostrar o quadro do termo de devolução.
+    desconto_valor: tipo === 'devolucao' ? '350.00' : null,
+    desconto_motivo: tipo === 'devolucao' ? 'dano' : null,
+    desconto_descricao: tipo === 'devolucao' ? 'Exemplo: tela trincada' : null,
     data_entrega: hoje,
     data_devolucao: tipo === 'devolucao' ? hoje : null,
     estado_entrega: null,

@@ -1,8 +1,9 @@
 import express from 'express';
 import { query, transacao } from '../db.js';
-import { podeEditar, filialDoEscopo, garantirEscopo } from '../auth.js';
+import { podeEditar, somenteAdmin, filialDoEscopo, garantirEscopo } from '../auth.js';
 import { auditar } from '../auditoria.js';
 import { emitirTermo, removerArquivo } from '../termo.js';
+import { lerDesconto } from '../descontos.js';
 import {
   criarFiltros, dataValida, erro, formatarData, hojeIso, idNumerico, idOpcional, mascararCpf, paginacao, termoBusca,
   termoBuscaImei, textoOpcional,
@@ -59,13 +60,14 @@ rotasVinculos.get('/:id', async (req, res) => {
     `SELECT v.*, a.imei AS aparelho_imei, c.nome AS colaborador_nome, c.matricula AS colaborador_matricula,
             c.cpf AS colaborador_cpf, c.funcao AS colaborador_funcao,
             f.codigo AS filial_codigo, f.nome AS filial_nome,
-            uc.nome AS criado_por_nome, ue.nome AS encerrado_por_nome
+            uc.nome AS criado_por_nome, ue.nome AS encerrado_por_nome, ud.nome AS desconto_corrigido_por_nome
        FROM vinculos v
        JOIN aparelhos a ON a.id = v.aparelho_id
        JOIN colaboradores c ON c.id = v.colaborador_id
        JOIN filiais f ON f.id = v.filial_id
        LEFT JOIN usuarios uc ON uc.id = v.criado_por
        LEFT JOIN usuarios ue ON ue.id = v.encerrado_por
+       LEFT JOIN usuarios ud ON ud.id = v.desconto_corrigido_por
       WHERE v.id = $1`,
     [id],
   );
@@ -172,6 +174,7 @@ rotasVinculos.post('/:id/devolucao', podeEditar, async (req, res) => {
   if (!['disponivel', 'manutencao', 'baixado'].includes(situacaoApos)) {
     throw erro(400, 'Situação do aparelho após a devolução inválida.');
   }
+  const desconto = lerDesconto(b);
 
   const resultado = await comArquivo(async (client, registrarArquivo) => {
     const { rows: [vinculo] } = await client.query('SELECT * FROM vinculos WHERE id = $1 FOR UPDATE', [id]);
@@ -182,15 +185,66 @@ rotasVinculos.post('/:id/devolucao', podeEditar, async (req, res) => {
 
     await client.query(
       `UPDATE vinculos SET status = 'encerrado', data_devolucao = $1, estado_devolucao = $2,
-              observacao_devolucao = $3, situacao_apos_devolucao = $4, encerrado_por = $5, encerrado_em = now()
+              observacao_devolucao = $3, situacao_apos_devolucao = $4, encerrado_por = $5, encerrado_em = now(),
+              desconto_valor = $7, desconto_motivo = $8, desconto_descricao = $9
         WHERE id = $6`,
-      [dataDevolucao, estado, observacao, situacaoApos, req.usuario.id, id],
+      [dataDevolucao, estado, observacao, situacaoApos, req.usuario.id, id,
+        desconto?.valor ?? null, desconto?.motivo ?? null, desconto?.descricao ?? null],
     );
     await client.query('UPDATE aparelhos SET situacao = $1, atualizado_em = now() WHERE id = $2', [situacaoApos, vinculo.aparelho_id]);
     const { termo, arquivoNovo } = await emitirTermo(client, { vinculoId: id, tipo: 'devolucao', usuarioId: req.usuario.id });
     registrarArquivo(arquivoNovo);
-    await auditar(req, 'devolver', 'vinculo', id, { situacao_apos: situacaoApos, termo: termo.numero }, client);
+    await auditar(req, 'devolver', 'vinculo', id, {
+      situacao_apos: situacaoApos, termo: termo.numero,
+      ...(desconto ? { desconto_valor: desconto.valor, desconto_motivo: desconto.motivo } : {}),
+    }, client);
     return { termo: { id: termo.id, numero: termo.numero } };
   });
+  res.json(resultado);
+});
+
+// Correção do desconto depois da devolução: só o administrador, com justificativa. Pode incluir, alterar ou retirar.
+// O termo de devolução ainda sem cópia assinada é gerado de novo (mesmo número); o assinado não muda.
+rotasVinculos.post('/:id/desconto', somenteAdmin, async (req, res) => {
+  const id = idNumerico(req.params.id);
+  const b = req.body ?? {};
+  const desconto = lerDesconto(b);
+  const justificativa = textoOpcional(b.justificativa, 500);
+  if (!justificativa || justificativa.length < 5) throw erro(400, 'Informe a justificativa da correção.');
+
+  let arquivoAnterior = null;
+  const resultado = await comArquivo(async (client, registrarArquivo) => {
+    const { rows: [v] } = await client.query('SELECT * FROM vinculos WHERE id = $1 FOR UPDATE', [id]);
+    if (!v) throw erro(404, 'Vínculo não encontrado.');
+    if (v.status !== 'encerrado') throw erro(409, 'O desconto é registrado na devolução: este vínculo ainda está ativo.');
+    const antes = { valor: v.desconto_valor, motivo: v.desconto_motivo, descricao: v.desconto_descricao };
+    const depois = { valor: desconto?.valor ?? null, motivo: desconto?.motivo ?? null, descricao: desconto?.descricao ?? null };
+    if (JSON.stringify(antes) === JSON.stringify(depois)) throw erro(400, 'Nada mudou no desconto.');
+
+    await client.query(
+      `UPDATE vinculos SET desconto_valor = $1, desconto_motivo = $2, desconto_descricao = $3,
+              desconto_corrigido_em = now(), desconto_corrigido_por = $4, desconto_correcao = $5
+        WHERE id = $6`,
+      [depois.valor, depois.motivo, depois.descricao, req.usuario.id, justificativa, id],
+    );
+    const { rows: [termo] } = await client.query(
+      "SELECT id, numero, arquivo, arquivo_assinado FROM termos WHERE vinculo_id = $1 AND tipo = 'devolucao' FOR UPDATE", [id]);
+    let termoRegerado = false;
+    if (termo && !termo.arquivo_assinado) {
+      const r = await emitirTermo(client, { vinculoId: id, tipo: 'devolucao', usuarioId: req.usuario.id, numeroExistente: termo.numero });
+      registrarArquivo(r.arquivoNovo);
+      arquivoAnterior = termo.arquivo;
+      termoRegerado = true;
+    }
+    await auditar(req, 'corrigir_desconto', 'vinculo', id, {
+      antes, depois, justificativa, termo: termo?.numero, termo_regerado: termoRegerado,
+    }, client);
+    return {
+      ok: true,
+      termo_regerado: termoRegerado,
+      termo_assinado_desatualizado: Boolean(termo?.arquivo_assinado),
+    };
+  });
+  await removerArquivo(arquivoAnterior);
   res.json(resultado);
 });

@@ -42,6 +42,9 @@ export function imeiValido(imei) {
   return soma % 10 === 0;
 }
 
+// Trava de transação (pg_advisory_xact_lock) das importações e transferências: nunca rodam ao mesmo tempo.
+export const TRAVA_CADASTRO = 2026122201;
+
 export function normalizarImei(v) {
   const imei = somenteDigitos(v);
   if (imei.length !== 15) throw erro(400, 'O IMEI deve ter 15 dígitos.');

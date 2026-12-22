@@ -71,7 +71,19 @@ rotasAparelhos.get('/:id', async (req, res) => {
       ORDER BY v.data_entrega DESC, v.id DESC`,
     [id, escopo],
   );
-  res.json({ ...rows[0], historico: historico.rows });
+  const transferencias = await query(
+    `SELECT t.id AS transferencia_id, t.criado_em, t.observacao, t.importacao_id, u.nome AS usuario_nome,
+            fo.nome AS origem_nome, fd.nome AS destino_nome
+       FROM transferencia_itens i
+       JOIN transferencias t ON t.id = i.transferencia_id
+       JOIN filiais fo ON fo.id = i.filial_origem_id
+       JOIN filiais fd ON fd.id = i.filial_destino_id
+       LEFT JOIN usuarios u ON u.id = t.usuario_id
+      WHERE i.aparelho_id = $1
+      ORDER BY t.criado_em DESC, t.id DESC`,
+    [id],
+  );
+  res.json({ ...rows[0], historico: historico.rows, transferencias: transferencias.rows });
 });
 
 // ex: pool (padrão) ou client da transação em andamento.
@@ -144,9 +156,9 @@ rotasAparelhos.put('/:id', podeEditar, async (req, res) => {
     } else if (!SITUACOES_MANUAIS.includes(situacao)) {
       throw erro(400, 'Para colocar o aparelho em uso, faça um vínculo.');
     }
-    if (filialId !== atual.filial_id) {
-      garantirEscopo(req, filialId);
-      await filialAtiva(filialId, client);
+    // A troca de filial é feita só pela transferência (administrador), que guarda o histórico.
+    if (filialId !== atual.filial_id && atual.situacao !== 'em_uso') {
+      throw erro(409, 'Para mudar o aparelho de filial, use "Transferir aparelhos" (administrador).');
     }
     if (imei !== atual.imei) {
       const existente = await imeiEmUso(imei, id, client);

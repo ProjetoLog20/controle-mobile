@@ -7,7 +7,7 @@ import { ModalAparelho } from './Aparelhos.jsx';
 
 export default function AparelhoDetalhe() {
   const { id } = useParams();
-  const { podeEditar } = useSessao();
+  const { podeEditar, ehAdmin } = useSessao();
   const { dados: aparelho, erro, carregando, recarregar } = useCarregar(`/aparelhos/${encodeURIComponent(id)}`);
   const [editando, setEditando] = useState(false);
   const [aviso, setAviso] = useState(null);
@@ -44,6 +44,9 @@ export default function AparelhoDetalhe() {
         <div className="botoes">
           {podeEditar && aparelho.situacao === 'disponivel' && (
             <Link className="btn" to={`/vinculos/novo?aparelho_id=${aparelho.id}`}>Entregar a um colaborador</Link>
+          )}
+          {ehAdmin && aparelho.situacao !== 'em_uso' && (
+            <Link className="btn secundario" to={`/transferencias?itens=${aparelho.imei}`}>Transferir</Link>
           )}
           {podeEditar && (
             <button type="button" className="btn secundario" onClick={() => { setAviso(null); setEditando(true); }}>
@@ -131,6 +134,30 @@ export default function AparelhoDetalhe() {
                     <td className="acoes">
                       <Link to={`/vinculos/${v.id}`}>Ver vínculo</Link>
                     </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <div className="cartao">
+        <h2>Transferências entre filiais</h2>
+        {(aparelho.transferencias || []).length === 0 ? (
+          <div className="vazio">Este aparelho nunca mudou de filial.</div>
+        ) : (
+          <div className="tabela-wrap">
+            <table>
+              <thead><tr><th>Data</th><th>De</th><th>Para</th><th>Por</th><th>Motivo</th></tr></thead>
+              <tbody>
+                {aparelho.transferencias.map((t) => (
+                  <tr key={t.transferencia_id}>
+                    <td>{formatarDataHora(t.criado_em)}</td>
+                    <td>{t.origem_nome}</td>
+                    <td>{t.destino_nome}</td>
+                    <td>{t.usuario_nome || '—'}</td>
+                    <td className="suave">{t.observacao || '—'}</td>
                   </tr>
                 ))}
               </tbody>

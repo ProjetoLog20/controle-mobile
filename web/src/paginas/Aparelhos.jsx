@@ -115,7 +115,7 @@ export function ModalAparelho({ aparelho, aoFechar, aoSalvar }) {
               aoMudar={setFilial}
               todas={false}
               somenteAtivas={novo}
-              desabilitado={restrito || emUso}
+              desabilitado={restrito || emUso || !novo}
               obrigatorio
             />
           </Campo>
@@ -133,7 +133,8 @@ export function ModalAparelho({ aparelho, aoFechar, aoSalvar }) {
         </div>
         {!emUso && !novo && (
           <p className="suave pequeno" style={{ marginTop: 0 }}>
-            Para colocar o aparelho em uso, faça a entrega a um colaborador.
+            Para colocar o aparelho em uso, faça a entrega a um colaborador. Para mudar de filial, use Transferir aparelhos
+            (administrador).
           </p>
         )}
         <Campo rotulo="Observação">
@@ -225,6 +226,7 @@ export default function Aparelhos() {
         </div>
         {podeEditar && (
           <div className="botoes">
+            {ehAdmin && <Link to="/transferencias" className="btn secundario">Transferir</Link>}
             {ehAdmin && <Link to="/importacoes/aparelhos" className="btn secundario">Importar planilha</Link>}
             <button type="button" className="btn" onClick={() => { setAviso(null); setEditando(null); }}>
               Novo aparelho

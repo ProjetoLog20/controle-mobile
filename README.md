@@ -9,6 +9,8 @@ Controle dos celulares corporativos da LOG20 por filial e por colaborador. O sis
 - **Auditoria** de todas as alterações importantes.
 - **Importação da planilha de colaboradores do RH** (.xlsx), sincronizada pela matrícula, com prévia antes de gravar e histórico.
 - **Importação da planilha de aparelhos do fornecedor** (.xlsx), sincronizada pelo IMEI, só para o administrador.
+- **Transferência de aparelhos entre filiais** pelo administrador, colando IMEIs ou números de série, com histórico.
+- **Desconto na devolução** (valor, motivo e descrição), impresso no termo de devolução, e **relatório de descontos** para o RH, com exportação em planilha.
 
 ## Tecnologia (R1)
 
@@ -20,12 +22,15 @@ Escolha do criador: **Node.js 22 + Express 5**, com frontend **React + Vite** co
 | --- | :-: | :-: | :-: |
 | Ver painel, aparelhos, colaboradores, vínculos e termos | ✔ | ✔ | ✔ |
 | Baixar PDF do termo e cópia assinada | ✔ | ✔ | ✔ |
-| Cadastrar e editar aparelhos e colaboradores | ✔ | ✔ | — |
-| Registrar entrega (vínculo) e devolução | ✔ | ✔ | — |
+| Ver o relatório de descontos e exportar a planilha (gestor e consulta com filial: só a própria) | ✔ | ✔ | ✔ |
+| Cadastrar e editar aparelhos e colaboradores (a filial do aparelho só muda pela transferência) | ✔ | ✔ | — |
+| Registrar entrega (vínculo) e devolução, com desconto | ✔ | ✔ | — |
 | Enviar cópia assinada e gerar o termo de novo (se ainda não assinado) | ✔ | ✔ | — |
 | Importar a planilha de colaboradores (gestor com filial: só a da própria filial) | ✔ | ✔ | — |
 | Na importação, associar filial da planilha a outra do cadastro ou cadastrar filial nova | ✔ | — | — |
 | Importar a planilha de aparelhos | ✔ | — | — |
+| Transferir aparelhos entre filiais | ✔ | — | — |
+| Corrigir, incluir ou retirar o desconto depois da devolução | ✔ | — | — |
 | Excluir aparelho ou colaborador que **nunca** teve vínculo | ✔ | — | — |
 | Cadastrar e editar filiais | ✔ | — | — |
 | Usuários, modelo do termo e auditoria | ✔ | — | — |
@@ -67,6 +72,26 @@ A planilha de colaboradores do RH vem sempre completa: todos os que estão traba
 - **Proteção contra planilha errada:** tudo passa por uma prévia. Se a importação for desligar 5 ou mais colaboradores e mais de 20% dos ativos de uma filial, exige uma confirmação a mais.
 - **Histórico:** cada importação registra quem, quando, o arquivo e as listas de novos, alterados, transferidos, reativados e desligados (sem CPF), além da auditoria. O gestor vê o histórico da própria filial.
 - **Filiais iniciais:** CDR BAHIA, CDD SALVADOR, CDD SAO CRISTOVAO, CDD FOZ DO IGUACU, CDD PRAIA GRANDE, CDS FCO BELTRAO, CDL CAMAÇARI-INTERNALIZAÇÃO (código `CDL CAMACARI`), CDD CASCAVEL, CDD PETROPOLIS, CDD LONDRINA e CDD ARACAJU (migração 002) e CDD DIADEMA (migração 003). Uma filial já cadastrada com o mesmo nome ou código não é duplicada.
+
+## Transferência de aparelhos entre filiais
+
+Só o administrador transfere (menu **Transferir aparelhos**, ou o botão **Transferir** na lista e no detalhe do aparelho).
+
+- Cole os IMEIs ou números de série, um por linha ou separados por espaço, vírgula ou ponto e vírgula. Aceita IMEI com traços e a célula do fornecedor (`NS: … IMEI: …`).
+- Escolha a filial de destino e, se quiser, o motivo. A prévia mostra o que será transferido, o que já está no destino e os itens com problema (não cadastrado, IMEI inválido, **aparelho em uso**). Aparelho em uso nunca é transferido: registre a devolução antes.
+- A situação do aparelho (disponível, manutenção, baixado) não muda. Cada transferência guarda quem fez, quando, o motivo e a origem e o destino de cada aparelho, e aparece no detalhe do aparelho.
+- A edição do aparelho não troca mais a filial; a importação de aparelhos que muda a filial também entra no histórico de transferências.
+
+## Desconto na devolução
+
+Ao registrar a devolução, marque **Gerar desconto para o colaborador** e informe o valor (R$), o motivo (Dano / tela quebrada, Perda ou extravio, Roubo ou furto, Acessório não devolvido, Mau uso ou Outro) e a descrição (obrigatória em "Outro").
+
+- O termo de devolução sai com o quadro **Desconto** (valor, motivo, descrição e a frase "O(A) colaborador(a) declara estar ciente do desconto acima"), para o colaborador assinar. Os campos `{{vinculo.desconto_valor}}`, `{{vinculo.desconto_motivo}}` e `{{vinculo.desconto_descricao}}` também podem ser usados no texto do modelo.
+- O desconto aparece no vínculo, no histórico do colaborador e no menu **Descontos**, com filtros por filial, período, motivo e colaborador, total em R$ e **Exportar planilha** (CSV para o Excel, sem CPF).
+- **Correção, só pelo administrador** (botão **Corrigir desconto** ou **Incluir desconto** no vínculo devolvido): altera, inclui ou retira o desconto, sempre com justificativa. O vínculo mostra quem corrigiu, quando e por quê; a auditoria guarda o valor anterior e o novo; o relatório e a planilha marcam o desconto corrigido.
+  - Termo de devolução **sem** cópia assinada: é gerado de novo, com o mesmo número e o desconto corrigido (imprima e colha a assinatura).
+  - Termo de devolução **com** cópia assinada: não muda (é o documento assinado) e o sistema avisa que ele mostra o desconto anterior.
+- A frase de ciência é provisória: o termo ainda será validado pela LOG20, como a cláusula de desconto em folha do modelo (**RH/Jurídico**).
 
 ## Importação de aparelhos
 
@@ -178,6 +203,8 @@ curl -i http://127.0.0.1:8080/api/health
 server/index.js        Express: /api, sessão, saúde, frontend compilado
 server/conexao.js      conexão com o PostgreSQL (DATABASE_URL ou DB_*), usada pelo servidor e pelas migrações
 server/rotas/importacoes.js  importação de colaboradores e de aparelhos: prévia, confirmação e histórico
+server/rotas/transferencias.js  transferência de aparelhos entre filiais
+server/rotas/descontos.js  relatório e planilha de descontos; regras do desconto em server/descontos.js
 web/src/planilha.js    leitura do .xlsx no navegador, sem biblioteca externa, e extração das colunas usadas
 server/auth.js         login próprio, perfis, escopo por filial, primeiro administrador
 server/termo.js        geração dos termos em PDF a partir do modelo

@@ -99,6 +99,20 @@ export const SITUACOES = {
   baixado: 'Baixado',
 };
 
+// Motivos do desconto na devolução (iguais aos do servidor, server/descontos.js).
+export const MOTIVOS_DESCONTO = {
+  dano: 'Dano / tela quebrada',
+  perda: 'Perda ou extravio',
+  roubo: 'Roubo ou furto',
+  acessorio: 'Acessório não devolvido',
+  mau_uso: 'Mau uso',
+  outro: 'Outro',
+};
+
+export const formatarReais = (v) => (v === null || v === undefined || v === ''
+  ? '—'
+  : new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(Number(v)));
+
 export const PERFIS = {
   admin: 'Administrador',
   gestor: 'Gestor',

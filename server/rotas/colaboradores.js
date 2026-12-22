@@ -71,6 +71,7 @@ rotasColaboradores.get('/:id', async (req, res) => {
   const escopo = filialDoEscopo(req);
   const historico = await query(
     `SELECT v.id, v.status, v.data_entrega, v.data_devolucao, v.estado_entrega, v.estado_devolucao,
+            v.desconto_valor, v.desconto_motivo,
             a.id AS aparelho_id, a.imei AS aparelho_imei, f.nome AS filial_nome
        FROM vinculos v
        JOIN aparelhos a ON a.id = v.aparelho_id

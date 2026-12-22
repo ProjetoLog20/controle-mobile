@@ -19,6 +19,8 @@ import Usuarios from './paginas/Usuarios.jsx';
 import Auditoria from './paginas/Auditoria.jsx';
 import ImportarColaboradores from './paginas/ImportarColaboradores.jsx';
 import ImportarAparelhos from './paginas/ImportarAparelhos.jsx';
+import Transferencias from './paginas/Transferencias.jsx';
+import Descontos from './paginas/Descontos.jsx';
 
 const ContextoSessao = createContext(null);
 
@@ -42,9 +44,11 @@ function Menu() {
         <NavLink to="/" end>Painel</NavLink>
         <NavLink to="/vinculos">Vínculos</NavLink>
         <NavLink to="/termos">Termos</NavLink>
+        <NavLink to="/descontos">Descontos</NavLink>
         <div className="grupo">Cadastros</div>
         <NavLink to="/aparelhos">Aparelhos</NavLink>
         {ehAdmin && <NavLink to="/importacoes/aparelhos">Importar aparelhos</NavLink>}
+        {ehAdmin && <NavLink to="/transferencias">Transferir aparelhos</NavLink>}
         <NavLink to="/colaboradores" end>Colaboradores</NavLink>
         {podeEditar && <NavLink to="/importacoes/colaboradores">Importar colaboradores</NavLink>}
         <NavLink to="/filiais">Filiais</NavLink>
@@ -140,8 +144,10 @@ export default function App() {
             <Route path="/vinculos/novo" element={<SoEditor><NovoVinculo /></SoEditor>} />
             <Route path="/vinculos/:id" element={<VinculoDetalhe />} />
             <Route path="/termos" element={<Termos />} />
+            <Route path="/descontos" element={<Descontos />} />
             <Route path="/importacoes/colaboradores" element={<SoEditor><ImportarColaboradores /></SoEditor>} />
             <Route path="/importacoes/aparelhos" element={<SoAdmin><ImportarAparelhos /></SoAdmin>} />
+            <Route path="/transferencias" element={<SoAdmin><Transferencias /></SoAdmin>} />
             <Route path="/trocar-senha" element={<TrocarSenha aoConcluir={carregarUsuario} />} />
             <Route path="/usuarios" element={<SoAdmin><Usuarios /></SoAdmin>} />
             <Route path="/modelo-termo" element={<SoAdmin><ModeloTermo /></SoAdmin>} />

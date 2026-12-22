@@ -7,8 +7,9 @@ import { query, transacao } from '../db.js';
 import { filialDoEscopo, somenteAdmin } from '../auth.js';
 import { auditar } from '../auditoria.js';
 import {
-  cpfValido, erro, idNumerico, imeiValido, normalizarSerial, paginacao, somenteDigitos, textoOpcional,
+  TRAVA_CADASTRO, cpfValido, erro, idNumerico, imeiValido, normalizarSerial, paginacao, somenteDigitos, textoOpcional,
 } from '../util.js';
+import { gravarTransferencia } from './transferencias.js';
 
 export const rotasImportacoes = express.Router();
 
@@ -16,8 +17,6 @@ const MAX_LINHAS = 5000;
 // Desligar mais que isso da filial numa importação exige confirmação explícita (planilha errada ou incompleta).
 const DESLIGAMENTO_MINIMO_ALERTA = 5;
 const DESLIGAMENTO_PROPORCAO_ALERTA = 0.2;
-// Trava de transação: duas importações nunca rodam ao mesmo tempo.
-const TRAVA_IMPORTACAO = 2026122201;
 
 // "CDL Camaçari - Internalização" e "CDL CAMACARI-INTERNALIZACAO" viram a mesma chave.
 export const chaveTexto = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
@@ -398,7 +397,7 @@ rotasImportacoes.post('/colaboradores/previa', async (req, res) => {
 rotasImportacoes.post('/colaboradores', async (req, res) => {
   const entrada = lerEntrada(req.body);
   const resultado = await transacao(async (client) => {
-    await client.query('SELECT pg_advisory_xact_lock($1)', [TRAVA_IMPORTACAO]);
+    await client.query('SELECT pg_advisory_xact_lock($1)', [TRAVA_CADASTRO]);
     const plano = await planejar(client, req, entrada, { bloquear: true });
     if (entrada.assinatura !== plano.assinatura) {
       throw erro(409, 'O cadastro mudou desde a prévia (outra importação ou edição). Confira a nova prévia antes de confirmar.', { codigo: 'PREVIA_DESATUALIZADA' });
@@ -584,7 +583,7 @@ async function planejarAparelhos(ex, entrada, { bloquear = false } = {}) {
     if (v.modelo && v.modelo !== atual.modelo) mudancas.modelo = { de: atual.modelo, para: v.modelo };
     if (transferido) mudancas.filial = { de: atual.filial_nome, para: d.nome };
     const item = {
-      ...base, serial: v.serial || atual.serial, modelo: v.modelo || atual.modelo, aparelho_id: atual.id,
+      ...base, serial: v.serial || atual.serial, modelo: v.modelo || atual.modelo, aparelho_id: atual.id, origem_id: atual.filial_id,
       situacao: atual.situacao, mudancas,
       novo: { serial: v.serial || atual.serial, modelo: v.modelo || atual.modelo, filial_id: d.id },
     };
@@ -626,7 +625,7 @@ rotasImportacoes.post('/aparelhos/previa', somenteAdmin, async (req, res) => {
 rotasImportacoes.post('/aparelhos', somenteAdmin, async (req, res) => {
   const entrada = lerEntradaAparelhos(req.body);
   const resultado = await transacao(async (client) => {
-    await client.query('SELECT pg_advisory_xact_lock($1)', [TRAVA_IMPORTACAO]);
+    await client.query('SELECT pg_advisory_xact_lock($1)', [TRAVA_CADASTRO]);
     const plano = await planejarAparelhos(client, entrada, { bloquear: true });
     if (entrada.assinatura !== plano.assinatura) {
       throw erro(409, 'O cadastro mudou desde a prévia (outra importação ou edição). Confira a nova prévia antes de confirmar.', { codigo: 'PREVIA_DESATUALIZADA' });
@@ -666,6 +665,14 @@ rotasImportacoes.post('/aparelhos', somenteAdmin, async (req, res) => {
         plano.erros.length, JSON.stringify(plano.erros), req.usuario.id, filialIds, plano.transferidos.length,
         plano.sem_alteracao, JSON.stringify(detalhes)],
     );
+    // A mudança de filial pela planilha também entra no histórico de transferências do aparelho.
+    if (plano.transferidos.length) {
+      await gravarTransferencia(client, req, {
+        itens: plano.transferidos.map((a) => ({ aparelho_id: a.aparelho_id, origem_id: a.origem_id, destino_id: filialReal(a.novo.filial_id) })),
+        observacao: `Importação da planilha ${plano.nome_arquivo}`,
+        importacaoId: imp.id,
+      });
+    }
     await auditar(req, 'importar', 'importacao', imp.id, {
       tipo: 'aparelhos', arquivo: plano.nome_arquivo, filiais: plano.filiais.map((f) => f.filial_nome || f.texto),
       novos: plano.novos.length, atualizados: plano.alterados.length + plano.transferidos.length, erros: plano.erros.length,

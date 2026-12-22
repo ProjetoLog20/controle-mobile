@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useSessao } from '../App.jsx';
-import { formatarData, formatarDataHora } from '../api.js';
+import { formatarData, formatarDataHora, formatarReais, MOTIVOS_DESCONTO } from '../api.js';
 import { Aviso, Carregando, Imei, Selo, useCarregar } from '../componentes.jsx';
 import { ModalColaborador } from './Colaboradores.jsx';
 
@@ -108,6 +108,7 @@ export default function ColaboradorDetalhe() {
                   <th>Filial</th>
                   <th>Entrega</th>
                   <th>Devolução</th>
+                  <th>Desconto</th>
                   <th>Status</th>
                   <th className="acoes" aria-label="Ações" />
                 </tr>
@@ -119,6 +120,11 @@ export default function ColaboradorDetalhe() {
                     <td>{v.filial_nome}</td>
                     <td>{formatarData(v.data_entrega)}</td>
                     <td>{formatarData(v.data_devolucao)}</td>
+                    <td>
+                      {v.desconto_valor ? (
+                        <>{formatarReais(v.desconto_valor)}<div className="suave pequeno">{MOTIVOS_DESCONTO[v.desconto_motivo]}</div></>
+                      ) : <span className="suave">—</span>}
+                    </td>
                     <td>{v.status === 'ativo' ? <Selo tipo="info">Ativo</Selo> : <Selo>Encerrado</Selo>}</td>
                     <td className="acoes"><Link to={`/vinculos/${v.id}`}>Ver vínculo</Link></td>
                   </tr>

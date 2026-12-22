@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { api, formatarData, formatarDataHora, hojeIso, SITUACOES } from '../api.js';
+import {
+  api, formatarData, formatarDataHora, formatarReais, hojeIso, MOTIVOS_DESCONTO, SITUACOES,
+} from '../api.js';
 import {
   useCarregar, Aviso, Carregando, Modal, Campo, Selo, SeloSituacao, Imei,
 } from '../componentes.jsx';
@@ -161,6 +163,121 @@ function LinhaTermo({ termo, podeEditar, aoAlterar }) {
   );
 }
 
+// Valor, motivo e descrição do desconto (na devolução e na correção pelo administrador).
+function CamposDesconto({ form, setForm }) {
+  const campo = (nome) => ({ value: form[nome], onChange: (e) => setForm((f) => ({ ...f, [nome]: e.target.value })) });
+  return (
+    <div className="caixa-desconto">
+      <div className="linha">
+        <Campo rotulo="Valor do desconto (R$)">
+          <input
+            inputMode="decimal"
+            placeholder="Ex.: 350,00"
+            maxLength={15}
+            value={form.desconto_valor}
+            onChange={(e) => setForm((f) => ({ ...f, desconto_valor: e.target.value.replace(/[^\d.,]/g, '') }))}
+          />
+        </Campo>
+        <Campo rotulo="Motivo do desconto">
+          <select {...campo('desconto_motivo')}>
+            <option value="">Selecione…</option>
+            {Object.entries(MOTIVOS_DESCONTO).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        </Campo>
+      </div>
+      <Campo rotulo={form.desconto_motivo === 'outro' ? 'Descrição do motivo' : 'Descrição do motivo (opcional)'}>
+        <textarea maxLength={500} rows={2} {...campo('desconto_descricao')} placeholder="Ex.: tela trincada no canto superior" />
+      </Campo>
+      <p className="suave pequeno" style={{ margin: 0 }}>
+        O desconto sai no termo de devolução, para o colaborador assinar ciente, e no relatório de descontos do RH.
+      </p>
+    </div>
+  );
+}
+
+function validarDesconto(form) {
+  if (!form.gerar_desconto) return null;
+  if (!String(form.desconto_valor).trim()) return 'Informe o valor do desconto.';
+  if (!form.desconto_motivo) return 'Escolha o motivo do desconto.';
+  if (form.desconto_motivo === 'outro' && !form.desconto_descricao.trim()) return 'Descreva o motivo do desconto.';
+  return null;
+}
+
+// Correção do desconto depois da devolução (só administrador): inclui, altera ou retira, com justificativa.
+function ModalCorrigirDesconto({ vinculo, aoFechar, aoConcluir }) {
+  const [form, setForm] = useState({
+    gerar_desconto: Boolean(vinculo.desconto_valor),
+    desconto_valor: vinculo.desconto_valor ? String(vinculo.desconto_valor).replace('.', ',') : '',
+    desconto_motivo: vinculo.desconto_motivo || '',
+    desconto_descricao: vinculo.desconto_descricao || '',
+    justificativa: '',
+  });
+  const [erro, setErro] = useState(null);
+  const [enviando, setEnviando] = useState(false);
+  const termoDev = (vinculo.termos || []).find((t) => t.tipo === 'devolucao');
+
+  async function salvar(e) {
+    e.preventDefault();
+    setErro(null);
+    const problema = validarDesconto(form);
+    if (problema) return setErro(problema);
+    if (form.justificativa.trim().length < 5) return setErro('Informe a justificativa da correção.');
+    setEnviando(true);
+    try {
+      const r = await api(`/vinculos/${vinculo.id}/desconto`, { metodo: 'POST', corpo: form });
+      await aoConcluir(r);
+    } catch (falha) {
+      setErro(falha.message);
+      setEnviando(false);
+    }
+  }
+  const fechar = () => { if (!enviando) aoFechar(); };
+
+  return (
+    <Modal
+      titulo="Corrigir desconto"
+      aoFechar={fechar}
+      rodape={(
+        <div className="botoes">
+          <button type="button" className="btn secundario" onClick={fechar} disabled={enviando}>Cancelar</button>
+          <button type="submit" form="form-corrigir-desconto" className="btn" disabled={enviando}>
+            {enviando ? 'Salvando…' : 'Salvar correção'}
+          </button>
+        </div>
+      )}
+    >
+      <form id="form-corrigir-desconto" onSubmit={salvar}>
+        <Aviso>{erro}</Aviso>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={form.gerar_desconto}
+            onChange={(e) => setForm((f) => ({ ...f, gerar_desconto: e.target.checked }))}
+          />
+          Gerar desconto para o colaborador
+        </label>
+        {form.gerar_desconto && <CamposDesconto form={form} setForm={setForm} />}
+        <Campo rotulo="Justificativa da correção">
+          <textarea
+            maxLength={500}
+            rows={2}
+            value={form.justificativa}
+            onChange={(e) => setForm((f) => ({ ...f, justificativa: e.target.value }))}
+            placeholder="Ex.: valor do conserto confirmado pela assistência"
+          />
+        </Campo>
+        {termoDev && (
+          <p className="suave pequeno" style={{ margin: 0 }}>
+            {termoDev.assinado
+              ? `O termo de devolução ${termoDev.numero} já tem cópia assinada e não muda: ele continua mostrando o desconto anterior.`
+              : `O termo de devolução ${termoDev.numero} ainda não foi assinado e será gerado de novo com o desconto corrigido.`}
+          </p>
+        )}
+      </form>
+    </Modal>
+  );
+}
+
 // Modal de devolução: encerra o vínculo e gera o termo de devolução.
 function ModalDevolucao({ vinculo, aoFechar, aoConcluir }) {
   const hoje = hojeIso();
@@ -169,6 +286,10 @@ function ModalDevolucao({ vinculo, aoFechar, aoConcluir }) {
     situacao_apos_devolucao: 'disponivel',
     estado_devolucao: '',
     observacao_devolucao: '',
+    gerar_desconto: false,
+    desconto_valor: '',
+    desconto_motivo: '',
+    desconto_descricao: '',
   });
   const [erro, setErro] = useState(null);
   const [enviando, setEnviando] = useState(false);
@@ -187,9 +308,14 @@ function ModalDevolucao({ vinculo, aoFechar, aoConcluir }) {
     if (form.data_devolucao < vinculo.data_entrega) {
       return setErro(`A devolução não pode ser anterior à entrega (${formatarData(vinculo.data_entrega)}).`);
     }
+    const problemaDesconto = validarDesconto(form);
+    if (problemaDesconto) return setErro(problemaDesconto);
+    const corpo = form.gerar_desconto
+      ? form
+      : { ...form, desconto_valor: undefined, desconto_motivo: undefined, desconto_descricao: undefined };
     setEnviando(true);
     try {
-      const r = await api(`/vinculos/${vinculo.id}/devolucao`, { metodo: 'POST', corpo: form });
+      const r = await api(`/vinculos/${vinculo.id}/devolucao`, { metodo: 'POST', corpo });
       await aoConcluir(r.termo);
     } catch (falha) {
       setErro(falha.message);
@@ -235,6 +361,15 @@ function ModalDevolucao({ vinculo, aoFechar, aoConcluir }) {
         <Campo rotulo="Observação">
           <textarea maxLength={1000} rows={2} {...campo('observacao_devolucao')} />
         </Campo>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={form.gerar_desconto}
+            onChange={(e) => setForm((f) => ({ ...f, gerar_desconto: e.target.checked }))}
+          />
+          Gerar desconto para o colaborador
+        </label>
+        {form.gerar_desconto && <CamposDesconto form={form} setForm={setForm} />}
       </form>
     </Modal>
   );
@@ -242,9 +377,11 @@ function ModalDevolucao({ vinculo, aoFechar, aoConcluir }) {
 
 export default function VinculoDetalhe() {
   const { id } = useParams();
-  const { podeEditar } = useSessao();
+  const { podeEditar, ehAdmin } = useSessao();
   const { dados: v, erro, carregando, recarregar } = useCarregar(`/vinculos/${encodeURIComponent(id)}`);
   const [devolvendo, setDevolvendo] = useState(false);
+  const [corrigindo, setCorrigindo] = useState(false);
+  const [avisoDesconto, setAvisoDesconto] = useState(null);
   const [termoDevolucao, setTermoDevolucao] = useState(null);
 
   if (carregando && !v) return <Carregando />;
@@ -262,6 +399,17 @@ export default function VinculoDetalhe() {
 
   const ativo = v.status === 'ativo';
   const termos = v.termos || [];
+
+  async function concluirCorrecao(r) {
+    setCorrigindo(false);
+    // O aviso aparece só depois de recarregar, junto com os valores corrigidos.
+    await recarregar();
+    setAvisoDesconto(r.termo_regerado
+      ? 'Desconto corrigido. O termo de devolução foi gerado de novo com o valor corrigido: imprima e colha a assinatura.'
+      : r.termo_assinado_desatualizado
+        ? 'Desconto corrigido. Atenção: a cópia assinada do termo de devolução mostra o desconto anterior.'
+        : 'Desconto corrigido.');
+  }
 
   async function concluirDevolucao(termo) {
     setDevolvendo(false);
@@ -357,6 +505,28 @@ export default function VinculoDetalhe() {
                 <dd><Texto valor={v.estado_devolucao} vazio="sem ressalvas" /></dd>
                 <dt>Observação</dt>
                 <dd><Texto valor={v.observacao_devolucao} /></dd>
+                <dt>Desconto</dt>
+                <dd>
+                  {v.desconto_valor ? (
+                    <>
+                      <strong>{formatarReais(v.desconto_valor)}</strong> · {MOTIVOS_DESCONTO[v.desconto_motivo] || v.desconto_motivo}
+                      {v.desconto_descricao && <div className="suave">{v.desconto_descricao}</div>}
+                    </>
+                  ) : <span className="suave">sem desconto</span>}
+                  {v.desconto_corrigido_em && (
+                    <div className="suave pequeno">
+                      Corrigido por {v.desconto_corrigido_por_nome || '—'} em {formatarDataHora(v.desconto_corrigido_em)}: {v.desconto_correcao}
+                    </div>
+                  )}
+                  {ehAdmin && (
+                    <div style={{ marginTop: 6 }}>
+                      <button type="button" className="btn secundario pequeno" onClick={() => { setAvisoDesconto(null); setCorrigindo(true); }}>
+                        {v.desconto_valor ? 'Corrigir desconto' : 'Incluir desconto'}
+                      </button>
+                    </div>
+                  )}
+                  {avisoDesconto && <div style={{ marginTop: 8 }}><Aviso tipo="sucesso">{avisoDesconto}</Aviso></div>}
+                </dd>
                 <dt>Encerrado por</dt>
                 <dd>
                   {v.encerrado_por_nome || <span className="suave">—</span>}
@@ -379,6 +549,9 @@ export default function VinculoDetalhe() {
         )}
       </div>
 
+      {corrigindo && (
+        <ModalCorrigirDesconto vinculo={v} aoFechar={() => setCorrigindo(false)} aoConcluir={concluirCorrecao} />
+      )}
       {devolvendo && (
         <ModalDevolucao vinculo={v} aoFechar={() => setDevolvendo(false)} aoConcluir={concluirDevolucao} />
       )}
